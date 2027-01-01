@@ -151,6 +151,17 @@ M23 high-noise sigma underestimate (Report 21 pre-registered
     artefact). 24 new cases seeds 19-21,
     s_true in {0.7,1.0,1.3,1.5}, both classes. Same pass
     clauses as M20-M22.
+    Result (Report 22, CI 53194947116): PASSED both classes.
+    Lineart M19b 28.424 vs M17 29.887, M6 30.542, gate 3/12,
+    8/12 vs M6; natural M19b 34.104 = M17, gate 0/12,
+    12/12 vs M6. Low-noise-artefact conjecture DISPROVEN in
+    strong form; lineart margin narrowed.
+M24 high-noise sigma overestimate (Report 22 pre-registered
+    spec): sigma_true = 0.05, sigma_assumed = 0.5 (10x
+    overestimate at high noise - last corner of the sigma 2x2,
+    strongest absolute over-damping). 24 new cases seeds 22-24,
+    s_true in {0.75,1.05,1.25,1.45}, both classes. Same pass
+    clauses as M20-M23.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -731,3 +742,14 @@ if __name__ == "__main__":
                         sigma_assumed=0.005)
                 m23_by_kind.setdefault(kind, []).append(e)
     m19_summary("M23-sigma005-under10x", m23_by_kind)
+
+    # M24: high-noise sigma overestimate, true 0.05 assumed
+    # 0.5 (Report 22 spec).
+    m24_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.75, 1.05, 1.25, 1.45):
+            for seed in (22, 23, 24):
+                e = one(kind, seed, s_true, sigma=0.05,
+                        sigma_assumed=0.5)
+                m24_by_kind.setdefault(kind, []).append(e)
+    m19_summary("M24-sigma005-over10x", m24_by_kind)
