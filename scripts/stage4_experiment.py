@@ -137,6 +137,60 @@ def family_agreement_detail(x0, x_true, corr_init, energy):
     return z
 
 
+def predicted_pattern_energy(y):
+    """Spectral continuation from y only: fit radial power law on observed
+    band, extrapolate detail energy + family response pattern."""
+    Y = np.fft.fft2(y)
+    fy2 = 2 * math.pi * np.fft.fftfreq(N // 2)
+    FX2, FY2 = np.meshgrid(fy2, fy2)
+    r = np.sqrt(FX2**2 + FY2**2) / 2.0  # HR angular freq of observed modes
+    power = (np.abs(Y) ** 2) / (N // 2) ** 2
+    mask = (r > 0.2) & (r < 1.4)
+    # undo assumed blur gain on observed band
+    gain = np.exp(-S0**2 * r**2)
+    pcorr = power / np.maximum(gain, 1e-6)
+    A = np.vstack([np.ones(mask.sum()), -np.log(r[mask])]).T
+    coef, *_ = np.linalg.lstsq(A, np.log(np.maximum(pcorr[mask], 1e-12)), rcond=None)
+    logc, alpha = coef
+    alpha = float(np.clip(alpha, 0.0, 6.0))
+    # HR spectrum model S(w)=exp(logc)*|w|^-alpha ; detail = null-space part
+    # approx: total HR energy minus observed-band energy, per Parseval scaling
+    R = np.sqrt(R2)
+    S = np.exp(logc) * np.maximum(R, 0.05) ** (-alpha)
+    S[0, 0] = 0.0
+    total = float(S.sum()) / N**2 * N**2 / N**2  # sum of per-mode power / N^2 * N^2
+    # per-mode power p(w)=S(w); image energy = sum p / N^2 * N^2? use ratio method:
+    obs = (np.abs(Y) ** 2).sum() / (N // 2) ** 2
+    # model observed energy (aliased, approx by low band) for scale calibration
+    low = S.copy(); low[R > math.pi / 2] = 0.0
+    scale = obs / max(float(low.sum()) / N**2 * 4, 1e-12)
+    S *= scale
+    detail_energy = math.sqrt(max(float(S[R > math.pi / 2].sum()) / N**2 * 4, 0.0))
+    rhat = []
+    for s in FAMILY_S:
+        resp2 = float((S * np.exp(-s**2 * R2) * (R > math.pi / 2)).sum()) / N**2
+        rhat.append(math.sqrt(max(resp2, 0.0)))
+    return rhat, detail_energy
+
+
+def family_agreement_predicted(x0, y, corr_init):
+    rhat, energy = predicted_pattern_energy(y)
+    z = corr_init - baseline(degrade(corr_init, S0), S0)
+    z = z / max(np.linalg.norm(z), 1e-12) * max(energy, 1e-9)
+    for _ in range(120):
+        g = np.zeros_like(z)
+        for s, rh in zip(FAMILY_S, rhat):
+            az = degrade(z, s)
+            r = float(np.linalg.norm(az))
+            if r > 1e-12:
+                g += 2.0 * (r - rh) / r * adjoint(az, s)
+        g = g - baseline(degrade(g, S0), S0)
+        z = z - 0.02 * g
+        z = z - baseline(degrade(z, S0), S0)
+        z = z / max(np.linalg.norm(z), 1e-12) * max(energy, 1e-9)
+    return z, energy
+
+
 def run(kind):
     x = make_truth(kind)
     y = degrade(x, S_TRUE) + 0.001 * rng.normal(size=(N // 2, N // 2))
@@ -166,6 +220,12 @@ def run(kind):
     e["M4"] = float(np.linalg.norm(results["M4"] - x))
     print(f"M4: ground-truth error {e['M4']:.4f} | family response {family_response(results['M4'] - x0):.4f}")
     print(f"M4 beats M0 under mismatch: {e['M4'] < e['M0']}")
+    z5, e_pred = family_agreement_predicted(x0, y, corr)
+    rho5 = family_response(z5)
+    results["M5"] = x0 + z5 * min(1.0, tau / max(rho5, 1e-12))
+    e["M5"] = float(np.linalg.norm(results["M5"] - x))
+    print(f"M5 predicted (no oracle, E_pred={e_pred:.2f} E_true={energy:.2f}): error {e['M5']:.4f}")
+    print(f"M5 beats M0 under mismatch: {e['M5'] < e['M0']}")
     print(f"M3 beats M0 and M1 under mismatch: {e['M3'] < e['M0'] and e['M3'] < e['M1']}")
     return e
 
