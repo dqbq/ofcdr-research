@@ -12,6 +12,9 @@ M8o Oracle-alpha diagnostic (NOT a method): closed-form best scalar
     alpha* = <x-x0, z>/||z||^2 for z = Wiener correction and z = M7
     detail, vs the cap scale actually applied. Separates wrong-scale
     (cap) loss from wrong-direction loss, per case (Report 5).
+M9  Joint (s, alpha) family-consistency estimator on z7, no oracle,
+    no cap (Report 6 pre-registered spec): grid s, closed-form
+    alpha(s) clipped to [0, 20], pick s minimising ||A_s(x0+alpha z7)-y||.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -51,6 +54,22 @@ def oracle_alpha(x0, x, z):
     return a, float(np.linalg.norm(x0 + a * z - x))
 
 
+def m9_joint(x0, y, z):
+    """Report 6 spec: joint (s, alpha) by family consistency, no oracle."""
+    best = None
+    for s in np.arange(0.40, 1.601, 0.05):
+        az = ex.degrade(z, float(s))
+        r = y - ex.degrade(x0, float(s))
+        denom = float((az * az).sum())
+        alpha = float((r * az).sum()) / denom if denom > 1e-30 else 0.0
+        alpha = min(20.0, max(0.0, alpha))
+        resid = float(np.linalg.norm(r - alpha * az))
+        if best is None or resid < best[0]:
+            best = (resid, float(s), alpha)
+    _, s_hat, alpha_hat = best
+    return x0 + alpha_hat * z, s_hat, alpha_hat
+
+
 def one(kind, seed, s_true):
     ex.rng = np.random.default_rng(seed)
     ex.S_TRUE = s_true
@@ -72,6 +91,8 @@ def one(kind, seed, s_true):
     a6, e6o = oracle_alpha(x0, x, x6 - x0)
     a7, e7o = oracle_alpha(x0, x, z7)
     e["M8o6"], e["M8o7"] = e6o, e7o
+    x9, s_hat, alpha_hat = m9_joint(x0, y, z7)
+    e["M9"] = float(np.linalg.norm(x9 - x))
     print(f"{kind} seed={seed} s_true={s_true}: "
           + " ".join(f"{k} {v:.3f}" for k, v in e.items())
           + f" | M5<M0={e['M5'] < e['M0']} M5<M6={e['M5'] < e['M6']}"
@@ -81,12 +102,15 @@ def one(kind, seed, s_true):
           f"alpha*_wiener={a6:.3f} cap_wiener={cap_scale(x6 - x0, tau):.3f} "
           f"err_oracle_wiener={e6o:.3f} | alpha*_M7={a7:.3f} "
           f"cap_M7={cap_scale(z7, tau):.3f} err_oracle_M7={e7o:.3f}")
+    print(f"  M9 {kind} seed={seed} s_true={s_true}: s_hat={s_hat:.2f} "
+          f"alpha_hat={alpha_hat:.3f} alpha*_M7={a7:.3f} err_M9={e['M9']:.3f} "
+          f"M9<M6={e['M9'] < e['M6']} M9<M7={e['M9'] < e['M7']}")
     return e
 
 
 if __name__ == "__main__":
     keys = ("M5<M0", "M5<M6", "M7<M6", "M7<M5", "M6c<M6", "M7<M0",
-            "M8o6<M6", "M8o7<M6", "M8o7<M8o6")
+            "M8o6<M6", "M8o7<M6", "M8o7<M8o6", "M9<M6", "M9<M7", "M9<M0")
     wins = dict.fromkeys(keys, 0)
     total = 0
     for kind in ("natural", "lineart"):
@@ -102,6 +126,9 @@ if __name__ == "__main__":
                 wins["M8o6<M6"] += e["M8o6"] < e["M6"]
                 wins["M8o7<M6"] += e["M8o7"] < e["M6"]
                 wins["M8o7<M8o6"] += e["M8o7"] < e["M8o6"]
+                wins["M9<M6"] += e["M9"] < e["M6"]
+                wins["M9<M7"] += e["M9"] < e["M7"]
+                wins["M9<M0"] += e["M9"] < e["M0"]
                 total += 1
     for k in keys:
         print(f"SWEEP RESULT: {k} in {wins[k]}/{total} cases")
