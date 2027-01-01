@@ -122,6 +122,15 @@ M20 noise robustness (Report 18 pre-registered spec): identical
     cases seeds 10-12, s_true in {0.8,1.0,1.2,1.4}, both classes.
     Pass = lineart M19b mean <= 1.10x M6 and < M17 mean, natural
     M19b mean <= 1.02x M17 and wins vs M6 >= 9/12.
+    Result (Report 19, CI 53191187760): PASSED both classes.
+    Lineart M19b 23.533 vs M17 26.312, M6 25.636, gate 6/12;
+    natural M19b 32.111 = M17, gate 0/12, 12/12 vs M6.
+M21 sigma mis-estimation (Report 19 pre-registered spec):
+    sigma_true = 0.01, sigma_assumed = 0.001 (10x underestimate;
+    evidence, gate fit and posterior all told the wrong sigma).
+    24 new cases seeds 13-15, s_true in {0.85,1.05,1.25,1.45},
+    both classes. Same pass clauses as M20. M6 regulariser is
+    fixed and does not consume sigma.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -320,7 +329,9 @@ def m12_posterior(y, s_hat, gamma_hat, c_hat, sigma=0.001):
     return np.fft.ifft2(X).real
 
 
-def one(kind, seed, s_true, sigma=0.001):
+def one(kind, seed, s_true, sigma=0.001, sigma_assumed=None):
+    if sigma_assumed is None:
+        sigma_assumed = sigma
     ex.rng = np.random.default_rng(seed)
     ex.S_TRUE = s_true
     x = ex.make_truth(kind)
@@ -365,19 +376,19 @@ def one(kind, seed, s_true, sigma=0.001):
     print(f"  M10b {kind} seed={seed} s_true={s_true}: s_hat={s10b:.2f} "
           f"beta_hat={beta10b:.3f} abs_err={abs(s10b - s_true):.2f} "
           f"within0.2={abs(s10b - s_true) <= 0.2}")
-    s11, gamma11, alpha11, e11, c11 = m11_whittle_scale(y, z7, sigma=sigma)
+    s11, gamma11, alpha11, e11, c11 = m11_whittle_scale(y, z7, sigma=sigma_assumed)
     e["M11"] = float(np.linalg.norm(x0 + alpha11 * z7 - x))
     print(f"  M11 {kind} seed={seed} s_true={s_true}: s_hat={s11:.2f} "
           f"gamma_hat={gamma11:.2f} alpha_hat={alpha11:.3f} "
           f"alpha*_M7={a7:.3f} E_pred={e11:.3f} err_M11={e['M11']:.3f} "
           f"M11<M6={e['M11'] < e['M6']} M11<M7={e['M11'] < e['M7']}")
-    x12 = m12_posterior(y, s11, gamma11, c11, sigma=sigma)
+    x12 = m12_posterior(y, s11, gamma11, c11, sigma=sigma_assumed)
     e["M12"] = float(np.linalg.norm(x12 - x))
     print(f"  M12 {kind} seed={seed} s_true={s_true}: err_M12={e['M12']:.3f} "
           f"err_M6={e['M6']:.3f} err_M7={e['M7']:.3f} "
           f"M12<M6={e['M12'] < e['M6']} M12<M7={e['M12'] < e['M7']}")
-    s13, gamma13, _a13, _e13, c13 = m11_whittle_scale(y, z7, gamma_min=1.0, sigma=sigma)
-    x13 = m12_posterior(y, s13, gamma13, c13, sigma=sigma)
+    s13, gamma13, _a13, _e13, c13 = m11_whittle_scale(y, z7, gamma_min=1.0, sigma=sigma_assumed)
+    x13 = m12_posterior(y, s13, gamma13, c13, sigma=sigma_assumed)
     e["M13"] = float(np.linalg.norm(x13 - x))
     print(f"  M13 {kind} seed={seed} s_true={s_true}: s_hat={s13:.2f} "
           f"gamma_hat={gamma13:.2f} err_M13={e['M13']:.3f} "
@@ -410,16 +421,16 @@ def one(kind, seed, s_true, sigma=0.001):
         "tv_proj": proj(corr),
         "z5": z5,
         "m13": x13 - x0,
-        "fixed_gp": m12_posterior(y, ex.S0, 2.0, c13, sigma=sigma) - x0,
-        "oracle_gp": m12_posterior(y, s_true, 1.8, c13, sigma=sigma) - x0,
+        "fixed_gp": m12_posterior(y, ex.S0, 2.0, c13, sigma=sigma_assumed) - x0,
+        "oracle_gp": m12_posterior(y, s_true, 1.8, c13, sigma=sigma_assumed) - x0,
     }
     rhos = {k: rho_of(d) for k, d in dirs.items()}
     e["rhos15"] = rhos
     print(f"  M15 {kind} seed={seed} s_true={s_true}: "
           + " ".join(f"{k}={v:.3f}" for k, v in rhos.items()))
     # M16: s-ensemble GP (Report 14 spec)
-    x_fixed = m12_posterior(y, ex.S0, 2.0, c13, sigma=sigma)
-    x16 = np.mean([m12_posterior(y, float(s), 2.0, c13, sigma=sigma)
+    x_fixed = m12_posterior(y, ex.S0, 2.0, c13, sigma=sigma_assumed)
+    x16 = np.mean([m12_posterior(y, float(s), 2.0, c13, sigma=sigma_assumed)
                    for s in np.arange(0.5, 1.51, 0.1)], axis=0)
     e["M16"] = float(np.linalg.norm(x16 - x))
     e["Mfixed"] = float(np.linalg.norm(x_fixed - x))
@@ -430,11 +441,11 @@ def one(kind, seed, s_true, sigma=0.001):
           f"rho16={e['rho16']:.3f} rho7={rho7:.3f} "
           f"M16<M6={e['M16'] < e['M6']} M16<fixed={e['M16'] < e['Mfixed']}")
     # M17: evidence-weighted s-ensemble GP (Report 15 spec)
-    members = [m12_posterior(y, float(s), 2.0, c13, sigma=sigma)
+    members = [m12_posterior(y, float(s), 2.0, c13, sigma=sigma_assumed)
                for s in np.arange(0.5, 1.51, 0.1)]
     s_grid = np.arange(0.5, 1.51, 0.1)
     n = y.shape[0]
-    noise = float(n * n) * sigma**2
+    noise = float(n * n) * sigma_assumed**2
     idx = [np.arange(n), np.arange(n) + n]
     w2 = np.stack([np.stack([ex.R2[np.ix_(idx[a], idx[b])]
                               for b in range(2)]) for a in range(2)])
@@ -667,3 +678,14 @@ if __name__ == "__main__":
                 e = one(kind, seed, s_true, sigma=0.01)
                 m20_by_kind.setdefault(kind, []).append(e)
     m19_summary("M20-sigma0.01", m20_by_kind)
+
+    # M21: sigma mis-estimation, true 0.01 assumed 0.001
+    # (Report 19 spec).
+    m21_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.85, 1.05, 1.25, 1.45):
+            for seed in (13, 14, 15):
+                e = one(kind, seed, s_true, sigma=0.01,
+                        sigma_assumed=0.001)
+                m21_by_kind.setdefault(kind, []).append(e)
+    m19_summary("M21-sigma-under10x", m21_by_kind)
