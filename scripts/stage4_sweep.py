@@ -66,6 +66,14 @@ M15 direction-candidate audit (Report 13 pre-registered spec):
     only meaningful)}. Isolates whether the iteration, the
     projection, or the seed source limits direction quality,
     and how far any direction sits from the GP ceiling.
+    Result (Report 14): projected Wiener seed within 0.003/0.005 of
+    rho7 (iteration adds nothing); oracle-GP ceiling 0.558 natural
+    (< 0.7 bar, retired); fixed GP == z7 as direction.
+M16 s-ensemble GP (Report 14 pre-registered spec): posterior mean
+    averaged uniformly over s in {0.5,...,1.5}, gamma=2, C=c13;
+    no s fitting, no cap. Tests whether hedging over s recovers
+    direction quality without an s estimator (classical model
+    averaging, not a novelty claim).
 """
 import numpy as np
 import stage4_experiment as ex
@@ -361,6 +369,18 @@ def one(kind, seed, s_true):
     e["rhos15"] = rhos
     print(f"  M15 {kind} seed={seed} s_true={s_true}: "
           + " ".join(f"{k}={v:.3f}" for k, v in rhos.items()))
+    # M16: s-ensemble GP (Report 14 spec)
+    x_fixed = m12_posterior(y, ex.S0, 2.0, c13)
+    x16 = np.mean([m12_posterior(y, float(s), 2.0, c13)
+                   for s in np.arange(0.5, 1.51, 0.1)], axis=0)
+    e["M16"] = float(np.linalg.norm(x16 - x))
+    e["Mfixed"] = float(np.linalg.norm(x_fixed - x))
+    e["rho16"] = rho_of(x16 - x0)
+    print(f"  M16 {kind} seed={seed} s_true={s_true}: "
+          f"err_M16={e['M16']:.3f} err_fixed={e['Mfixed']:.3f} "
+          f"err_M6={e['M6']:.3f} err_M7={e['M7']:.3f} "
+          f"rho16={e['rho16']:.3f} rho7={rho7:.3f} "
+          f"M16<M6={e['M16'] < e['M6']} M16<fixed={e['M16'] < e['Mfixed']}")
     return e
 
 
@@ -378,6 +398,7 @@ if __name__ == "__main__":
     m10b_by_strue = {}
     rho_by_kind = {}
     rhos15_by_kind = {}
+    m16_by_kind = {}
     for kind in ("natural", "lineart"):
         for s_true in (0.6, 1.0, 1.2, 1.4):
             for seed in (1, 2, 3):
@@ -410,6 +431,7 @@ if __name__ == "__main__":
                 rho_by_kind.setdefault(kind, []).append(
                     (e["rho7"], e["rhoW"], e["gamma13"] <= 1.0))
                 rhos15_by_kind.setdefault(kind, []).append(e["rhos15"])
+                m16_by_kind.setdefault(kind, []).append(e)
                 total += 1
     for k in keys:
         print(f"SWEEP RESULT: {k} in {wins[k]}/{total} cases")
@@ -437,3 +459,14 @@ if __name__ == "__main__":
             wins7 = sum(v[name] > v["z7"] for v in vals)
             print(f"SWEEP RESULT: M15 {kind} {name} mean rho="
                   f"{mean_rho:.3f} rho>rho7 in {wins7}/{len(vals)}")
+    for kind in sorted(m16_by_kind):
+        vals = m16_by_kind[kind]
+        n = len(vals)
+        print(f"SWEEP RESULT: M16 {kind} mean err="
+              f"{sum(v['M16'] for v in vals) / n:.3f} "
+              f"mean err_fixed={sum(v['Mfixed'] for v in vals) / n:.3f} "
+              f"mean err_M6={sum(v['M6'] for v in vals) / n:.3f} "
+              f"mean err_M7={sum(v['M7'] for v in vals) / n:.3f} "
+              f"mean rho16={sum(v['rho16'] for v in vals) / n:.3f} "
+              f"M16<M6 in {sum(v['M16'] < v['M6'] for v in vals)}/{n} "
+              f"M16<fixed in {sum(v['M16'] < v['Mfixed'] for v in vals)}/{n}")
