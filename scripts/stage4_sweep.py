@@ -51,6 +51,21 @@ M14 z7 direction-quality audit (Report 12 pre-registered spec):
     rho7 = cos angle(x-x0, z7) and rhoW = cos angle(x-x0, x6-x0)
     per case, aggregated by class. Decides whether scale
     estimation or direction construction is the binding problem.
+    Result (Report 13): mean rho7 natural 0.320, lineart 0.359,
+    both far below the pre-registered 0.7 bar; direction, not
+    scale alone, is binding. rho7 > rhoW in 20/24 but only by
+    +0.019/+0.021 mean — the family-agreement iteration barely
+    improves on its Wiener seed direction.
+M15 direction-candidate audit (Report 13 pre-registered spec):
+    diagnostic only. Per case, rho = cos angle(x-x0, d) for
+    d in {z7, Wiener corr, ker-A0-projected Wiener corr (z7's
+    seed before iteration), TV corr, projected TV corr, z5,
+    M13 posterior direction, fixed-prior GP direction
+    (s=s0, gamma=2, no fitting), oracle-GP direction
+    (s=s_true, gamma=1.8; ceiling reference, natural class
+    only meaningful)}. Isolates whether the iteration, the
+    projection, or the seed source limits direction quality,
+    and how far any direction sits from the GP ceiling.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -323,6 +338,29 @@ def one(kind, seed, s_true):
           f"rhoW={rho_w:.3f} norm_resid={float(np.linalg.norm(resid)):.3f} "
           f"alpha*_M7={a7:.3f} cap_M7={cap_scale(z7, tau):.3f} "
           f"gamma13={gamma13:.2f} floor_hit={gamma13 <= 1.0}")
+    # M15: direction-candidate audit (diagnostic only, Report 13 spec)
+    def rho_of(d):
+        return float((resid * d).sum()) / max(
+            float(np.linalg.norm(resid) * np.linalg.norm(d)), 1e-12)
+
+    def proj(d):
+        return d - ex.baseline(ex.degrade(d, ex.S0), ex.S0)
+
+    dirs = {
+        "z7": z7,
+        "wiener": x6 - x0,
+        "wiener_proj": proj(x6 - x0),
+        "tv": corr,
+        "tv_proj": proj(corr),
+        "z5": z5,
+        "m13": x13 - x0,
+        "fixed_gp": m12_posterior(y, ex.S0, 2.0, c13) - x0,
+        "oracle_gp": m12_posterior(y, s_true, 1.8, c13) - x0,
+    }
+    rhos = {k: rho_of(d) for k, d in dirs.items()}
+    e["rhos15"] = rhos
+    print(f"  M15 {kind} seed={seed} s_true={s_true}: "
+          + " ".join(f"{k}={v:.3f}" for k, v in rhos.items()))
     return e
 
 
@@ -339,6 +377,7 @@ if __name__ == "__main__":
     m10b_within = 0
     m10b_by_strue = {}
     rho_by_kind = {}
+    rhos15_by_kind = {}
     for kind in ("natural", "lineart"):
         for s_true in (0.6, 1.0, 1.2, 1.4):
             for seed in (1, 2, 3):
@@ -370,6 +409,7 @@ if __name__ == "__main__":
                 m10b_by_strue.setdefault(s_true, []).append(e["M10b_s_hat"])
                 rho_by_kind.setdefault(kind, []).append(
                     (e["rho7"], e["rhoW"], e["gamma13"] <= 1.0))
+                rhos15_by_kind.setdefault(kind, []).append(e["rhos15"])
                 total += 1
     for k in keys:
         print(f"SWEEP RESULT: {k} in {wins[k]}/{total} cases")
@@ -390,3 +430,10 @@ if __name__ == "__main__":
               f"min rho7={min(v[0] for v in vals):.3f} "
               f"mean rhoW={sum(v[1] for v in vals) / len(vals):.3f} "
               f"gamma floor-hit {sum(v[2] for v in vals)}/{len(vals)}")
+    for kind in sorted(rhos15_by_kind):
+        vals = rhos15_by_kind[kind]
+        for name in vals[0]:
+            mean_rho = sum(v[name] for v in vals) / len(vals)
+            wins7 = sum(v[name] > v["z7"] for v in vals)
+            print(f"SWEEP RESULT: M15 {kind} {name} mean rho="
+                  f"{mean_rho:.3f} rho>rho7 in {wins7}/{len(vals)}")
