@@ -177,6 +177,19 @@ M25 joint-Whittle sigma estimation (Report 23 pre-registered
     sigma 0.5 (the M24 failure regime, fresh cases). Pass =
     same clauses as M20-M24 AND sigma_hat within factor 2 of
     sigma_true in >= 18/24.
+    Result (Report 24, CI 53197727562): PASSED all clauses.
+    Lineart M19b 24.397 vs M17 25.870, M6 28.090, gate 3/12,
+    11/12 vs M6; natural M19b 34.003 = M17, gate 0/12,
+    12/12 vs M6; sigma_hat within 2x exactly 18/24 (five
+    hats at the 0.001 grid floor). Estimation repairs the
+    M24 over-damping failure.
+M26 do-no-harm sigma estimation (Report 24 pre-registered
+    spec): identical estimator/pipeline to M25 but claimed
+    sigma is correct (sigma_true = sigma_claimed = 0.05) and
+    sigma_hat still replaces it everywhere. 24 new cases
+    seeds 28-30, s_true in {0.8,1.0,1.3,1.5}, both classes.
+    Pass = same clauses as M20-M25 AND sigma_hat within
+    factor 2 of sigma_true in >= 18/24.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -860,3 +873,19 @@ if __name__ == "__main__":
     print(f"SWEEP RESULT: M25-sigma-est sigma_hat within2x "
           f"{within2}/{len(all25)} "
           f"hats={sorted(round(v['sigma_hat'], 5) for v in all25)}")
+
+    # M26: do-no-harm sigma estimation, claimed sigma correct
+    # at 0.05, sigma_hat still replaces it (Report 24 spec).
+    m26_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (28, 29, 30):
+                e = one(kind, seed, s_true, sigma=0.05,
+                        sigma_assumed=0.05, estimate_sigma=True)
+                m26_by_kind.setdefault(kind, []).append(e)
+    m19_summary("M26-sigma-est-donoharm", m26_by_kind)
+    all26 = [v for vals in m26_by_kind.values() for v in vals]
+    within2_26 = sum(0.025 <= v["sigma_hat"] <= 0.10 for v in all26)
+    print(f"SWEEP RESULT: M26-sigma-est-donoharm sigma_hat within2x "
+          f"{within2_26}/{len(all26)} "
+          f"hats={sorted(round(v['sigma_hat'], 5) for v in all26)}")
