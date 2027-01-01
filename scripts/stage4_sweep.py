@@ -30,6 +30,10 @@ M11 Whittle/Matérn scale (Report 9 pre-registered spec): exact alias
     + noise floor, Whittle NLL over all LR bins (DC excluded), C
     profiled; predicted detail energy over HR modes |w|>pi/2 sets
     alpha_hat = E_pred/||z7||, output x0 + alpha_hat z7, no cap.
+    REJECTED in Report 10 (3/24 vs M6; alpha_hat > alpha* in 24/24).
+M12 Exact alias-aware GP/Wiener posterior mean (Report 10 spec) with
+    M11-fitted (s, gamma, C): per-mode shrinkage instead of energy
+    matching along z7. Classical empirical Bayes, not a novelty claim.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -202,7 +206,30 @@ def m11_whittle_scale(y, z):
     detail2 = float(spec[np.sqrt(ex.R2) > ex.math.pi / 2].sum()) / (2 * n) ** 2
     e_pred = ex.math.sqrt(max(detail2, 0.0))
     alpha_hat = e_pred / max(float(np.linalg.norm(z)), 1e-12)
-    return s_hat, gamma_hat, alpha_hat, e_pred
+    return s_hat, gamma_hat, alpha_hat, e_pred, c_hat
+
+
+def m12_posterior(y, s_hat, gamma_hat, c_hat):
+    """Report 10 spec: exact alias-aware GP/Wiener posterior mean with
+    the M11-fitted (s, gamma, C). HR alias indices for LR bin i are
+    {i, i+32} per axis; Y = (1/4) sum_k g_k X_k + noise, prior
+    E|X_k|^2 = 16 C (1+|w_k|^2)^-gamma, g_k = exp(-s^2 |w_k|^2 / 2).
+    X_hat_k = P_k (g_k/4) Y / ((1/16) sum_j g_j^2 P_j + d)."""
+    n = y.shape[0]
+    noise = float(n * n) * 0.001**2
+    Y = np.fft.fft2(y)
+    idx = [np.arange(n), np.arange(n) + n]  # alias HR indices per axis
+    X = np.zeros((ex.N, ex.N), dtype=complex)
+    # w2/g/P per alias combination, shape (2, 2, n, n)
+    w2 = np.stack([np.stack([ex.R2[np.ix_(idx[a], idx[b])]
+                              for b in range(2)]) for a in range(2)])
+    g = np.exp(-0.5 * s_hat * s_hat * w2)
+    P = 16.0 * c_hat * (1.0 + w2) ** (-gamma_hat)
+    denom = (g * g * P).sum(axis=(0, 1)) / 16.0 + noise
+    for a in range(2):
+        for b in range(2):
+            X[np.ix_(idx[a], idx[b])] = P[a, b] * (0.25 * g[a, b]) / denom * Y
+    return np.fft.ifft2(X).real
 
 
 def one(kind, seed, s_true):
@@ -250,19 +277,25 @@ def one(kind, seed, s_true):
     print(f"  M10b {kind} seed={seed} s_true={s_true}: s_hat={s10b:.2f} "
           f"beta_hat={beta10b:.3f} abs_err={abs(s10b - s_true):.2f} "
           f"within0.2={abs(s10b - s_true) <= 0.2}")
-    s11, gamma11, alpha11, e11 = m11_whittle_scale(y, z7)
+    s11, gamma11, alpha11, e11, c11 = m11_whittle_scale(y, z7)
     e["M11"] = float(np.linalg.norm(x0 + alpha11 * z7 - x))
     print(f"  M11 {kind} seed={seed} s_true={s_true}: s_hat={s11:.2f} "
           f"gamma_hat={gamma11:.2f} alpha_hat={alpha11:.3f} "
           f"alpha*_M7={a7:.3f} E_pred={e11:.3f} err_M11={e['M11']:.3f} "
           f"M11<M6={e['M11'] < e['M6']} M11<M7={e['M11'] < e['M7']}")
+    x12 = m12_posterior(y, s11, gamma11, c11)
+    e["M12"] = float(np.linalg.norm(x12 - x))
+    print(f"  M12 {kind} seed={seed} s_true={s_true}: err_M12={e['M12']:.3f} "
+          f"err_M6={e['M6']:.3f} err_M7={e['M7']:.3f} "
+          f"M12<M6={e['M12'] < e['M6']} M12<M7={e['M12'] < e['M7']}")
     return e
 
 
 if __name__ == "__main__":
     keys = ("M5<M0", "M5<M6", "M7<M6", "M7<M5", "M6c<M6", "M7<M0",
             "M8o6<M6", "M8o7<M6", "M8o7<M8o6", "M9<M6", "M9<M7", "M9<M0",
-            "M11<M6", "M11<M7", "M11<M0")
+            "M11<M6", "M11<M7", "M11<M0",
+            "M12<M6", "M12<M7", "M12<M0")
     wins = dict.fromkeys(keys, 0)
     total = 0
     m10_within = 0
@@ -288,6 +321,9 @@ if __name__ == "__main__":
                 wins["M11<M6"] += e["M11"] < e["M6"]
                 wins["M11<M7"] += e["M11"] < e["M7"]
                 wins["M11<M0"] += e["M11"] < e["M0"]
+                wins["M12<M6"] += e["M12"] < e["M6"]
+                wins["M12<M7"] += e["M12"] < e["M7"]
+                wins["M12<M0"] += e["M12"] < e["M0"]
                 m10_within += abs(e["M10_s_hat"] - s_true) <= 0.2
                 m10_by_strue.setdefault(s_true, []).append(e["M10_s_hat"])
                 m10b_within += abs(e["M10b_s_hat"] - s_true) <= 0.2
