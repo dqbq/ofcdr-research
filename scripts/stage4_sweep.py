@@ -204,6 +204,38 @@ M27 gated sigma estimation (Report 25 pre-registered spec):
     0.5, seeds 34-36, s_true in {0.85,1.05,1.35,1.5}.
     Pass = same clauses as M20-M26 in BOTH blocks AND
     sigma_hat within factor 2 in >= 18/24 per block.
+    Result (Report 26, CI 53201182810): FAILED as
+    pre-registered. Error clauses: M27a lineart M19b 26.110
+    vs M17 27.853, M6 29.581 (pass), natural 33.580 = M17,
+    12/12 vs M6 (pass); M27b natural 34.091 = M17, 12/12
+    vs M6 (pass), lineart 26.671 = M17 exactly, not below
+    (fail by equality; M19 gate 0/12 so M19b is M17 by
+    construction). Sigma clause FAILED both blocks:
+    within-2x 15/24 (M27a) and 14/24 (M27b) vs >= 18/24.
+    Gate itself worked: opened 6/24 in M27a (floor hats
+    only), 24/24 in M27b; do-no-harm restored (natural
+    exactly M17 vs M26 +2.07%) and repair preserved.
+    Diagnosis: Whittle sigma_hat is biased low, worse at
+    low s_true (sharper truth: signal tail absorbs the
+    noise floor; hats 0.001-0.018 at s_true <= 0.95,
+    ~0.056 at s_true >= 1.25) - (s, gamma, C) confound.
+M28 MAD-Laplacian gated sigma estimation (Report 26
+    pre-registered spec): identical 4x disagreement gate
+    and pipeline, but the hat is the classical
+    Immerkaer/MAD-Laplacian estimate median|L*y|/(0.6745*6)
+    from y alone (no spectral model, no confound); the
+    Whittle hat is still computed and logged for bias
+    comparison but never used. Two fresh blocks,
+    sigma_true = 0.05: M28a claimed correct 0.05, seeds
+    37-39, s_true in {0.7,0.9,1.2,1.4}; M28b claimed wrong
+    0.5, seeds 40-42, s_true in {0.8,1.0,1.3,1.5}. Pass =
+    in BOTH blocks: lineart M19b <= 1.10x M6 AND <= M17
+    (declared spec correction: strict < is unachievable
+    when the M19 gate never fires, M19b == M17 by
+    construction, M27b); natural M19b <= 1.02x M17 AND
+    wins vs M6 >= 9/12; MAD hat within factor 2 of
+    sigma_true in >= 18/24 per block. No estimator or
+    gate retuning on these cases either way.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -468,6 +500,25 @@ def m25_sigma_hat(y):
     return sigma_hat, s_hat, gamma_hat
 
 
+def m28_mad_sigma_hat(y):
+    """Report 26 spec: MAD-Laplacian sigma estimate from y alone.
+
+    Classical Immerkaer-style estimator: for white noise of std
+    sigma, the Laplacian response L*y with
+    L = [[1,-2,1],[-2,4,-2],[1,-2,1]] has std sigma*||L||_F
+    = 6*sigma, so median|L*y| / (0.6745*6) estimates sigma
+    robustly where signal Laplacian response is sparse (edges)
+    or blurred away. No spectral model, hence no (s, gamma, C)
+    confound of the M25 Whittle estimator. Classical; the
+    question is bias in this degradation regime, not novelty.
+    """
+    lap = (y[:-2, :-2] - 2.0 * y[:-2, 1:-1] + y[:-2, 2:]
+           - 2.0 * y[1:-1, :-2] + 4.0 * y[1:-1, 1:-1]
+           - 2.0 * y[1:-1, 2:]
+           + y[2:, :-2] - 2.0 * y[2:, 1:-1] + y[2:, 2:])
+    return float(np.median(np.abs(lap)) / (0.6745 * 6.0))
+
+
 def one(kind, seed, s_true, sigma=0.001, sigma_assumed=None,
         estimate_sigma=False):
     if sigma_assumed is None:
@@ -483,7 +534,25 @@ def one(kind, seed, s_true, sigma=0.001, sigma_assumed=None,
               f"sigma_claimed={sigma_assumed} "
               f"sigma_hat={sigma_hat:.5f} s25={s25:.2f} "
               f"gamma25={gamma25:.2f}")
-        if estimate_sigma == "gated4":
+        if estimate_sigma == "gated4mad":
+            # M28 (Report 26): gate on the MAD-Laplacian hat;
+            # Whittle hat above is logged only, for bias
+            # comparison on the same fresh cases.
+            mad_hat = m28_mad_sigma_hat(y)
+            print(f"  M28 {kind} seed={seed} s_true={s_true}: "
+                  f"sigma_claimed={sigma_assumed} "
+                  f"mad_hat={mad_hat:.5f} "
+                  f"whittle_hat={sigma_hat:.5f}")
+            sigma_hat = mad_hat
+            if sigma_hat < sigma_assumed / 4.0 or \
+                    sigma_hat > 4.0 * sigma_assumed:
+                print(f"  M28 gate OPEN {kind} seed={seed}: "
+                      f"using mad_hat={sigma_hat:.5f}")
+                sigma_assumed = sigma_hat
+            else:
+                print(f"  M28 gate closed {kind} seed={seed}: "
+                      f"keeping claimed {sigma_assumed}")
+        elif estimate_sigma == "gated4":
             # M27 (Report 25): override claimed sigma only on
             # >=4x disagreement; else keep the claimed value.
             if sigma_hat < sigma_assumed / 4.0 or \
@@ -951,3 +1020,39 @@ if __name__ == "__main__":
     print(f"SWEEP RESULT: M27b-gated-claimed-wrong sigma_hat "
           f"within2x {within2_27b}/{len(all27b)} "
           f"hats={sorted(round(v['sigma_hat'], 5) for v in all27b)}")
+
+    # M28a: MAD-Laplacian gated sigma estimation, claimed
+    # correct 0.05 (Report 26 spec). Gate factor 4.
+    m28a_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.7, 0.9, 1.2, 1.4):
+            for seed in (37, 38, 39):
+                e = one(kind, seed, s_true, sigma=0.05,
+                        sigma_assumed=0.05,
+                        estimate_sigma="gated4mad")
+                m28a_by_kind.setdefault(kind, []).append(e)
+    m19_summary("M28a-mad-gated-claimed-correct", m28a_by_kind)
+    all28a = [v for vals in m28a_by_kind.values() for v in vals]
+    within2_28a = sum(0.025 <= v["sigma_hat"] <= 0.10
+                      for v in all28a)
+    print(f"SWEEP RESULT: M28a-mad-gated-claimed-correct "
+          f"mad_hat within2x {within2_28a}/{len(all28a)} "
+          f"hats={sorted(round(v['sigma_hat'], 5) for v in all28a)}")
+
+    # M28b: MAD-Laplacian gated sigma estimation, claimed
+    # wrong 0.5 (Report 26 spec). Gate factor 4.
+    m28b_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (40, 41, 42):
+                e = one(kind, seed, s_true, sigma=0.05,
+                        sigma_assumed=0.5,
+                        estimate_sigma="gated4mad")
+                m28b_by_kind.setdefault(kind, []).append(e)
+    m19_summary("M28b-mad-gated-claimed-wrong", m28b_by_kind)
+    all28b = [v for vals in m28b_by_kind.values() for v in vals]
+    within2_28b = sum(0.025 <= v["sigma_hat"] <= 0.10
+                      for v in all28b)
+    print(f"SWEEP RESULT: M28b-mad-gated-claimed-wrong "
+          f"mad_hat within2x {within2_28b}/{len(all28b)} "
+          f"hats={sorted(round(v['sigma_hat'], 5) for v in all28b)}")
