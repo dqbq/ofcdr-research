@@ -65,7 +65,7 @@ def tv_grad(x):
     eps = 1e-3
     wx = gx / np.sqrt(gx**2 + gy**2 + eps)
     wy = gy / np.sqrt(gx**2 + gy**2 + eps)
-    return -(np.roll(wx, 1, 1) - wx + np.roll(wy, 1, 0) - wy)
+    return (np.roll(wx, 1, 1) - wx + np.roll(wy, 1, 0) - wy)  # -div(p) = TV gradient
 
 
 def m1_tvtv(x0, y, iters=500, beta=0.5, step=0.001, lam=2.0):
