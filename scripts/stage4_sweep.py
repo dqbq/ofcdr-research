@@ -18,6 +18,22 @@ def one(kind, seed, s_true):
     x5 = x0 + z5 * min(1.0, tau / max(rho5, 1e-12))
     e0 = float(np.linalg.norm(x0 - x))
     e5 = float(np.linalg.norm(x5 - x))
+    # Wiener/Tikhonov baseline M6: frequency-domain deconvolution correction
+    Y = np.fft.fft2(y)
+    fy2 = 2 * ex.math.pi * np.fft.fftfreq(ex.N // 2)
+    FX2, FY2 = np.meshgrid(fy2, fy2)
+    r2 = (FX2**2 + FY2**2) / 4.0
+    gain = np.exp(-0.5 * ex.S0**2 * r2)
+    W = gain / (gain**2 + 0.01)
+    up = np.zeros((ex.N, ex.N), dtype=complex)
+    h = ex.N // 4
+    up[:h, :h] = Y[:h, :h] * W[:h, :h]
+    up[:h, -h:] = Y[:h, -h:] * W[:h, -h:]
+    up[-h:, :h] = Y[-h:, :h] * W[-h:, :h]
+    up[-h:, -h:] = Y[-h:, -h:] * W[-h:, -h:]
+    x6 = np.fft.ifft2(up * 4).real
+    e6 = float(np.linalg.norm(x6 - x))
+    print(f"  M6 Wiener {e6:.3f} M5beatsM6={e5 < e6}")
     print(f"{kind} seed={seed} s_true={s_true}: M0 {e0:.3f} M5 {e5:.3f} win={e5 < e0}")
     return e0, e5
 
