@@ -1,0 +1,33 @@
+name: Stage 3 verification
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  stage3:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Versions and hashes
+        run: |
+          python --version
+          pip install "numpy==2.1.3"
+          python -c "import numpy, sys, platform; print('python', sys.version); print('numpy', numpy.__version__); print('platform', platform.platform())"
+          sha256sum scripts/*.py
+          git rev-parse HEAD
+      - name: Original smoke script (no -O, asserts live)
+        run: python scripts/ofcdr_v04_stage3_smoke.py | tee stage3-original.txt
+      - name: Vectorized smoke script (no -O, asserts live)
+        run: python scripts/ofcdr_v04_stage3_smoke_vectorized.py | tee stage3-vectorized.txt
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage3-evidence
+          path: |
+            stage3-original.txt
+            stage3-vectorized.txt
