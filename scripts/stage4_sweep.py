@@ -273,6 +273,27 @@ M29 sigma identifiability diagnostic (Report 27
     robust/minimax over a sigma interval, not another
     estimator. Bracket coverage is reported as a
     secondary diagnostic only; it adopts nothing.
+    Result (Report 28): coverage 6/24 (natural 6/12,
+    lineart 0/12), median width 1.00x, 0.5 excluded
+    24/24 - coverage clause FAILED, so sigma is NOT
+    point-identifiable under this model class as
+    pre-registered; estimator-swap line closed.
+M30 robust sigma-interval ensemble (Report 28
+    pre-registered spec): no sigma estimation at all.
+    Output = uniform average of the M19b reconstruction
+    over the log-spaced sigma interval grid
+    {0.005, 0.05, 0.5} (endpoints = the two wrong-claim
+    regimes tested in M23/M24, centre = true regime).
+    24 fresh cases (seeds 46-48, s_true in
+    {0.75,0.95,1.25,1.45}, both classes,
+    sigma_true = 0.05). Same seed re-run per grid point
+    reproduces identical truth and noise. Clauses fixed
+    in advance, per class: (1) mean err30 <= 1.05x mean
+    err of M19b at oracle sigma 0.05 (robustness cost
+    small); (2) mean err30 < mean err of M19b at
+    claimed-wrong sigma 0.5 (repair); (3) lineart
+    err30 < err_M6 in >= 9/12 and natural mean err30
+    <= 1.02x mean err_M17 at oracle sigma (do-no-harm).
 """
 import numpy as np
 import stage4_experiment as ex
@@ -823,6 +844,8 @@ def one(kind, seed, s_true, sigma=0.001, sigma_assumed=None,
     x19b = members[max(0, idx_map - 2)] if gate else x17
     e["M19a"] = float(np.linalg.norm(x19a - x))
     e["M19b"] = float(np.linalg.norm(x19b - x))
+    e["_x19b"] = x19b
+    e["_x_true"] = x
     print(f"  M19 {kind} seed={seed} s_true={s_true}: gate={gate} "
           f"gamma13={gamma13:.2f} s_map={float(s_grid[idx_map]):.2f} "
           f"err_M19a={e['M19a']:.3f} err_M19b={e['M19b']:.3f} "
@@ -1218,3 +1241,63 @@ if __name__ == "__main__":
               f"excl0.5 {sum(r['excl_hi'] for r in rows_k)}/12 "
               f"bracket_covers "
               f"{sum(r['bracket'] for r in rows_k)}/12")
+
+    # M30: robust sigma-interval ensemble (Report 28
+    # spec). Average M19b over sigma in {0.005,0.05,0.5};
+    # no sigma estimation. Same seed per grid point
+    # reproduces identical truth/noise in one().
+    m30_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.75, 0.95, 1.25, 1.45):
+            for seed in (46, 47, 48):
+                members30 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    members30[sg] = one(
+                        kind, seed, s_true, sigma=0.05,
+                        sigma_assumed=sg)
+                x30 = np.mean(
+                    [members30[sg]["_x19b"]
+                     for sg in (0.005, 0.05, 0.5)], axis=0)
+                x_true30 = members30[0.05]["_x_true"]
+                row30 = {
+                    "kind": kind,
+                    "err30": float(np.linalg.norm(
+                        x30 - x_true30)),
+                    "err_oracle": members30[0.05]["M19b"],
+                    "err_wrong": members30[0.5]["M19b"],
+                    "err_low": members30[0.005]["M19b"],
+                    "err_m6": members30[0.05]["M6"],
+                    "err_m17_oracle":
+                        members30[0.05]["M17"],
+                }
+                m30_rows.append(row30)
+                print(f"  M30 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      f"err30={row30['err30']:.3f} "
+                      f"oracle={row30['err_oracle']:.3f} "
+                      f"wrong0.5={row30['err_wrong']:.3f} "
+                      f"low0.005={row30['err_low']:.3f} "
+                      f"M6={row30['err_m6']:.3f} "
+                      f"M17oracle="
+                      f"{row30['err_m17_oracle']:.3f}")
+    for kind in ("natural", "lineart"):
+        rows30 = [r for r in m30_rows if r["kind"] == kind]
+        n30 = len(rows30)
+        mean30 = {k: sum(r[k] for r in rows30) / n30
+                  for k in ("err30", "err_oracle",
+                            "err_wrong", "err_low",
+                            "err_m6", "err_m17_oracle")}
+        print(f"SWEEP RESULT: M30-interval {kind} "
+              f"mean err30={mean30['err30']:.3f} "
+              f"oracle={mean30['err_oracle']:.3f} "
+              f"ratio_oracle="
+              f"{mean30['err30'] / mean30['err_oracle']:.3f} "
+              f"wrong0.5={mean30['err_wrong']:.3f} "
+              f"low0.005={mean30['err_low']:.3f} "
+              f"M6={mean30['err_m6']:.3f} "
+              f"M17oracle={mean30['err_m17_oracle']:.3f} "
+              f"err30<M6 in "
+              f"{sum(r['err30'] < r['err_m6'] for r in rows30)}"
+              f"/{n30} err30<wrong in "
+              f"{sum(r['err30'] < r['err_wrong'] for r in rows30)}"
+              f"/{n30}")
