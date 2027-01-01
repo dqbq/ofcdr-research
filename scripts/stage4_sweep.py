@@ -43,6 +43,14 @@ M13 M12 with gamma floor (Report 11 pre-registered spec): Whittle
     whether the lineart catastrophe is the unconstrained flat
     spectrum, without touching the natural-class fit (gamma_hat
     was 1.4-2.6 there, above the floor).
+    Result (Report 12): 13/24 vs M6, 15/24 vs M7; natural 12/12
+    unchanged, lineart mean 49.46 vs M6 30.18 (1.64x) — fails the
+    no-catastrophe guard, fitted-spectrum route closed.
+M14 z7 direction-quality audit (Report 12 pre-registered spec):
+    diagnostic only, ground truth used solely to measure
+    rho7 = cos angle(x-x0, z7) and rhoW = cos angle(x-x0, x6-x0)
+    per case, aggregated by class. Decides whether scale
+    estimation or direction construction is the binding problem.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -304,6 +312,17 @@ def one(kind, seed, s_true):
           f"gamma_hat={gamma13:.2f} err_M13={e['M13']:.3f} "
           f"err_M6={e['M6']:.3f} err_M7={e['M7']:.3f} "
           f"M13<M6={e['M13'] < e['M6']} M13<M7={e['M13'] < e['M7']}")
+    resid = x - x0
+    rho7 = float((resid * z7).sum()) / max(
+        float(np.linalg.norm(resid) * np.linalg.norm(z7)), 1e-12)
+    rho_w = float((resid * (x6 - x0)).sum()) / max(
+        float(np.linalg.norm(resid) * np.linalg.norm(x6 - x0)), 1e-12)
+    e["rho7"], e["rhoW"] = rho7, rho_w
+    e["gamma13"] = gamma13
+    print(f"  M14 {kind} seed={seed} s_true={s_true}: rho7={rho7:.3f} "
+          f"rhoW={rho_w:.3f} norm_resid={float(np.linalg.norm(resid)):.3f} "
+          f"alpha*_M7={a7:.3f} cap_M7={cap_scale(z7, tau):.3f} "
+          f"gamma13={gamma13:.2f} floor_hit={gamma13 <= 1.0}")
     return e
 
 
@@ -319,6 +338,7 @@ if __name__ == "__main__":
     m10_by_strue = {}
     m10b_within = 0
     m10b_by_strue = {}
+    rho_by_kind = {}
     for kind in ("natural", "lineart"):
         for s_true in (0.6, 1.0, 1.2, 1.4):
             for seed in (1, 2, 3):
@@ -348,6 +368,8 @@ if __name__ == "__main__":
                 m10_by_strue.setdefault(s_true, []).append(e["M10_s_hat"])
                 m10b_within += abs(e["M10b_s_hat"] - s_true) <= 0.2
                 m10b_by_strue.setdefault(s_true, []).append(e["M10b_s_hat"])
+                rho_by_kind.setdefault(kind, []).append(
+                    (e["rho7"], e["rhoW"], e["gamma13"] <= 1.0))
                 total += 1
     for k in keys:
         print(f"SWEEP RESULT: {k} in {wins[k]}/{total} cases")
@@ -361,3 +383,10 @@ if __name__ == "__main__":
         vals = m10b_by_strue[s_true]
         print(f"SWEEP RESULT: M10b mean s_hat at s_true={s_true}: "
               f"{sum(vals) / len(vals):.3f} (n={len(vals)})")
+    for kind in sorted(rho_by_kind):
+        vals = rho_by_kind[kind]
+        print(f"SWEEP RESULT: M14 {kind} mean rho7="
+              f"{sum(v[0] for v in vals) / len(vals):.3f} "
+              f"min rho7={min(v[0] for v in vals):.3f} "
+              f"mean rhoW={sum(v[1] for v in vals) / len(vals):.3f} "
+              f"gamma floor-hit {sum(v[2] for v in vals)}/{len(vals)}")
