@@ -131,6 +131,15 @@ M21 sigma mis-estimation (Report 19 pre-registered spec):
     24 new cases seeds 13-15, s_true in {0.85,1.05,1.25,1.45},
     both classes. Same pass clauses as M20. M6 regulariser is
     fixed and does not consume sigma.
+    Result (Report 20, CI 53192235644): PASSED both classes.
+    Lineart M19b 25.779 vs M17 28.875, M6 28.097, gate 5/12,
+    11/12 vs M6; natural M19b 31.340 = M17, gate 0/12,
+    12/12 vs M6.
+M22 sigma overestimate (Report 20 pre-registered spec):
+    sigma_true = 0.001, sigma_assumed = 0.01 (10x overestimate;
+    over-damping direction). 24 new cases seeds 16-18,
+    s_true in {0.65,0.95,1.20,1.45}, both classes. Same pass
+    clauses as M20/M21.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -689,3 +698,14 @@ if __name__ == "__main__":
                         sigma_assumed=0.001)
                 m21_by_kind.setdefault(kind, []).append(e)
     m19_summary("M21-sigma-under10x", m21_by_kind)
+
+    # M22: sigma overestimate, true 0.001 assumed 0.01
+    # (Report 20 spec).
+    m22_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.65, 0.95, 1.20, 1.45):
+            for seed in (16, 17, 18):
+                e = one(kind, seed, s_true, sigma=0.001,
+                        sigma_assumed=0.01)
+                m22_by_kind.setdefault(kind, []).append(e)
+    m19_summary("M22-sigma-over10x", m22_by_kind)
