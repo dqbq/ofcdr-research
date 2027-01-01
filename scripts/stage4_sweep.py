@@ -74,6 +74,16 @@ M16 s-ensemble GP (Report 14 pre-registered spec): posterior mean
     no s fitting, no cap. Tests whether hedging over s recovers
     direction quality without an s estimator (classical model
     averaging, not a novelty claim).
+    Result (Report 15): direction bar passed both classes
+    (rho16 0.379/0.439 vs rho7 0.320/0.359), guard failed
+    (lineart mean err 33.815 > 1.10x M6; natural wins 6/12);
+    catastrophe localised at s_true=0.6 (overshoot members).
+M17 evidence-weighted s-ensemble GP (Report 15 pre-registered
+    spec): same 11 members as M16, weights w_s ~ exp(-NLL_s) from
+    the Whittle marginal likelihood of y under each member's alias
+    variance model (gamma=2, C=c13). Proper Bayesian model
+    averaging; reports max weight + weighted mean s to detect
+    collapse to s-MAP selection.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -381,6 +391,38 @@ def one(kind, seed, s_true):
           f"err_M6={e['M6']:.3f} err_M7={e['M7']:.3f} "
           f"rho16={e['rho16']:.3f} rho7={rho7:.3f} "
           f"M16<M6={e['M16'] < e['M6']} M16<fixed={e['M16'] < e['Mfixed']}")
+    # M17: evidence-weighted s-ensemble GP (Report 15 spec)
+    members = [m12_posterior(y, float(s), 2.0, c13)
+               for s in np.arange(0.5, 1.51, 0.1)]
+    s_grid = np.arange(0.5, 1.51, 0.1)
+    n = y.shape[0]
+    noise = float(n * n) * 0.001**2
+    idx = [np.arange(n), np.arange(n) + n]
+    w2 = np.stack([np.stack([ex.R2[np.ix_(idx[a], idx[b])]
+                              for b in range(2)]) for a in range(2)])
+    power = (np.abs(np.fft.fft2(y))**2)
+    keep = np.ones_like(power, dtype=bool)
+    keep[0, 0] = False  # DC bin
+    nlls = []
+    for s in s_grid:
+        var = c13 * (np.exp(-float(s)**2 * w2)
+                     * (1.0 + w2) ** (-2.0)).sum(axis=(0, 1)) + noise
+        nlls.append(float((np.log(var[keep])
+                           + power[keep] / var[keep]).sum()))
+    nlls = np.array(nlls)
+    wts = np.exp(-(nlls - nlls.min()))
+    wts = wts / wts.sum()
+    x17 = np.tensordot(wts, np.array(members), axes=1)
+    e["M17"] = float(np.linalg.norm(x17 - x))
+    e["rho17"] = rho_of(x17 - x0)
+    e["w17_max"] = float(wts.max())
+    e["s17_mean"] = float((wts * s_grid).sum())
+    print(f"  M17 {kind} seed={seed} s_true={s_true}: "
+          f"err_M17={e['M17']:.3f} err_M16={e['M16']:.3f} "
+          f"err_fixed={e['Mfixed']:.3f} err_M6={e['M6']:.3f} "
+          f"rho17={e['rho17']:.3f} rho16={e['rho16']:.3f} "
+          f"max_w={e['w17_max']:.3f} s_mean={e['s17_mean']:.3f} "
+          f"M17<M6={e['M17'] < e['M6']} M17<fixed={e['M17'] < e['Mfixed']}")
     return e
 
 
@@ -470,3 +512,12 @@ if __name__ == "__main__":
               f"mean rho16={sum(v['rho16'] for v in vals) / n:.3f} "
               f"M16<M6 in {sum(v['M16'] < v['M6'] for v in vals)}/{n} "
               f"M16<fixed in {sum(v['M16'] < v['Mfixed'] for v in vals)}/{n}")
+        print(f"SWEEP RESULT: M17 {kind} mean err="
+              f"{sum(v['M17'] for v in vals) / n:.3f} "
+              f"mean err_M16={sum(v['M16'] for v in vals) / n:.3f} "
+              f"mean err_fixed={sum(v['Mfixed'] for v in vals) / n:.3f} "
+              f"mean err_M6={sum(v['M6'] for v in vals) / n:.3f} "
+              f"mean rho17={sum(v['rho17'] for v in vals) / n:.3f} "
+              f"M17<M6 in {sum(v['M17'] < v['M6'] for v in vals)}/{n} "
+              f"M17<fixed in {sum(v['M17'] < v['Mfixed'] for v in vals)}/{n} "
+              f"max_w>0.9 in {sum(v['w17_max'] > 0.9 for v in vals)}/{n}")
