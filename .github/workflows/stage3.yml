@@ -31,3 +31,5 @@ jobs:
           path: |
             stage3-original.txt
             stage3-vectorized.txt
+      - name: Stage 4 measurable-advantage experiment
+        run: python scripts/stage4_experiment.py | tee stage4.txt
