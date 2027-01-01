@@ -162,6 +162,21 @@ M24 high-noise sigma overestimate (Report 22 pre-registered
     strongest absolute over-damping). 24 new cases seeds 22-24,
     s_true in {0.75,1.05,1.25,1.45}, both classes. Same pass
     clauses as M20-M23.
+    Result (Report 23, CI 53196093299): FAILED both classes.
+    Lineart M19b 33.258 > 1.10x M6 (31.951), 0/12 vs M6;
+    natural M19b 45.462 <= 1.02x M17 but 0/12 vs M6 (< 9/12).
+    Over-damping at high noise is the sigma failure mode;
+    s bias +0.358/+0.310, gate 1/12 and 3/12.
+M25 joint-Whittle sigma estimation (Report 23 pre-registered
+    spec): sigma_hat from y alone by minimising the Whittle
+    NLL jointly over sigma in 10^(-3+0.25k), k=0..12,
+    s in 0.4..1.6 step 0.1, gamma in 1.0..3.0 step 0.2, C
+    profiled; sigma_hat replaces the claimed sigma_assumed
+    everywhere in the M19b pipeline. 24 new cases seeds 25-27,
+    s_true in {0.7,0.95,1.2,1.4}, sigma_true=0.05, claimed
+    sigma 0.5 (the M24 failure regime, fresh cases). Pass =
+    same clauses as M20-M24 AND sigma_hat within factor 2 of
+    sigma_true in >= 18/24.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -360,13 +375,88 @@ def m12_posterior(y, s_hat, gamma_hat, c_hat, sigma=0.001):
     return np.fft.ifft2(X).real
 
 
-def one(kind, seed, s_true, sigma=0.001, sigma_assumed=None):
+def m25_sigma_hat(y):
+    """Report 23 spec: joint Whittle sigma estimate from y alone.
+
+    Minimises sum log(var) + P/var over sigma on a generic
+    quarter-decade grid 10^(-3+0.25k), k=0..12, s step 0.1,
+    gamma step 0.2 with gamma >= 1.0 floor, C profiled by
+    golden section per (sigma, s, gamma) exactly as M11.
+    Classical empirical-Bayes noise estimation; the question is
+    identifiability against the signal spectrum, not novelty.
+    """
+    n = y.shape[0]
+    fy = 2 * ex.math.pi * np.fft.fftfreq(n)
+    FX, FY = np.meshgrid(fy, fy)
+
+    def axis_alias(v):
+        a = v / 2.0
+        b = a + ex.math.pi
+        b = np.where(b > ex.math.pi, b - 2 * ex.math.pi, b)
+        return a, b
+
+    ax0, ax1 = axis_alias(FX.ravel())
+    ay0, ay1 = axis_alias(FY.ravel())
+    w2 = np.column_stack([ax0**2 + ay0**2, ax0**2 + ay1**2,
+                          ax1**2 + ay0**2, ax1**2 + ay1**2])
+    power = (np.abs(np.fft.fft2(y))**2).ravel()
+    keep = np.ones_like(power, dtype=bool)
+    keep[0] = False  # DC bin
+    w2, power = w2[keep], power[keep]
+
+    def profile_nll(v, noise):
+        lo, hi = -20.0, 20.0
+        gr = (ex.math.sqrt(5.0) - 1.0) / 2.0
+        c1, c2 = hi - gr * (hi - lo), lo + gr * (hi - lo)
+
+        def nll(log_c):
+            var = ex.math.exp(log_c) * v + noise
+            return float((np.log(var) + power / var).sum())
+
+        f1, f2 = nll(c1), nll(c2)
+        for _ in range(40):
+            if f1 < f2:
+                hi, c2, f2 = c2, c1, f1
+                c1 = hi - gr * (hi - lo)
+                f1 = nll(c1)
+            else:
+                lo, c1, f1 = c1, c2, f2
+                c2 = lo + gr * (hi - lo)
+                f2 = nll(c2)
+        return nll(0.5 * (lo + hi))
+
+    best = None
+    for k in range(13):
+        sigma_cand = 10.0 ** (-3.0 + 0.25 * k)
+        noise = float(n * n) * sigma_cand**2
+        for s in np.arange(0.40, 1.601, 0.1):
+            gauss = np.exp(-s * s * w2)
+            for gamma in np.arange(1.0, 3.001, 0.2):
+                v = (gauss * (1.0 + w2) ** (-gamma)).sum(axis=1)
+                nll = profile_nll(v, noise)
+                if best is None or nll < best[0]:
+                    best = (nll, float(sigma_cand), float(s),
+                            float(gamma))
+    _, sigma_hat, s_hat, gamma_hat = best
+    return sigma_hat, s_hat, gamma_hat
+
+
+def one(kind, seed, s_true, sigma=0.001, sigma_assumed=None,
+        estimate_sigma=False):
     if sigma_assumed is None:
         sigma_assumed = sigma
     ex.rng = np.random.default_rng(seed)
     ex.S_TRUE = s_true
     x = ex.make_truth(kind)
     y = ex.degrade(x, s_true) + sigma * ex.rng.normal(size=(ex.N // 2, ex.N // 2))
+    sigma_hat = None
+    if estimate_sigma:
+        sigma_hat, s25, gamma25 = m25_sigma_hat(y)
+        print(f"  M25 {kind} seed={seed} s_true={s_true}: "
+              f"sigma_claimed={sigma_assumed} "
+              f"sigma_hat={sigma_hat:.5f} s25={s25:.2f} "
+              f"gamma25={gamma25:.2f}")
+        sigma_assumed = sigma_hat
     x0 = ex.baseline(y)
     tau = 0.05 * float(np.linalg.norm(y))
     x1 = ex.m1_tvtv(x0, y)
@@ -380,6 +470,7 @@ def one(kind, seed, s_true, sigma=0.001, sigma_assumed=None):
     e = {k: float(np.linalg.norm(v - x))
          for k, v in (("M0", x0), ("M5", x5), ("M6", x6),
                       ("M6c", x6c), ("M7", x7))}
+    e["sigma_hat"] = sigma_hat
     a6, e6o = oracle_alpha(x0, x, x6 - x0)
     a7, e7o = oracle_alpha(x0, x, z7)
     e["M8o6"], e["M8o7"] = e6o, e7o
@@ -753,3 +844,19 @@ if __name__ == "__main__":
                         sigma_assumed=0.5)
                 m24_by_kind.setdefault(kind, []).append(e)
     m19_summary("M24-sigma005-over10x", m24_by_kind)
+
+    # M25: joint-Whittle sigma estimation replacing claimed
+    # sigma=0.5 at sigma_true=0.05 (Report 23 spec).
+    m25_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.7, 0.95, 1.2, 1.4):
+            for seed in (25, 26, 27):
+                e = one(kind, seed, s_true, sigma=0.05,
+                        sigma_assumed=0.5, estimate_sigma=True)
+                m25_by_kind.setdefault(kind, []).append(e)
+    m19_summary("M25-sigma-est", m25_by_kind)
+    all25 = [v for vals in m25_by_kind.values() for v in vals]
+    within2 = sum(0.025 <= v["sigma_hat"] <= 0.10 for v in all25)
+    print(f"SWEEP RESULT: M25-sigma-est sigma_hat within2x "
+          f"{within2}/{len(all25)} "
+          f"hats={sorted(round(v['sigma_hat'], 5) for v in all25)}")
