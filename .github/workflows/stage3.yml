@@ -20,9 +20,9 @@ jobs:
           sha256sum scripts/*.py
           git rev-parse HEAD
       - name: Original smoke script (no -O, asserts live)
-        run: python scripts/ofcdr_v04_stage3_smoke.py | tee stage3-original.txt
+        run: set -o pipefail; python scripts/ofcdr_v04_stage3_smoke.py | tee stage3-original.txt
       - name: Vectorized smoke script (no -O, asserts live)
-        run: python scripts/ofcdr_v04_stage3_smoke_vectorized.py | tee stage3-vectorized.txt
+        run: set -o pipefail; python scripts/ofcdr_v04_stage3_smoke_vectorized.py | tee stage3-vectorized.txt
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -32,6 +32,6 @@ jobs:
             stage3-original.txt
             stage3-vectorized.txt
       - name: Stage 4 measurable-advantage experiment
-        run: python scripts/stage4_experiment.py | tee stage4.txt
+        run: set -o pipefail; python scripts/stage4_experiment.py | tee stage4.txt
       - name: Stage 4 multi-seed mismatch sweep
-        run: cd scripts && python stage4_sweep.py | tee ../stage4-sweep.txt
+        run: set -o pipefail; cd scripts && python stage4_sweep.py | tee ../stage4-sweep.txt

@@ -470,7 +470,7 @@ def one(kind, seed, s_true, sigma=0.001, sigma_assumed=None,
     e = {k: float(np.linalg.norm(v - x))
          for k, v in (("M0", x0), ("M5", x5), ("M6", x6),
                       ("M6c", x6c), ("M7", x7))}
-    e["sigma_hat"] = sigma_hat
+    e["sigma_hat"] = sigma_hat if sigma_hat is not None else -1.0
     a6, e6o = oracle_alpha(x0, x, x6 - x0)
     a7, e7o = oracle_alpha(x0, x, z7)
     e["M8o6"], e["M8o7"] = e6o, e7o
