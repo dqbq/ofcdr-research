@@ -98,6 +98,18 @@ M18 fresh-case validation (Report 16 pre-registered spec):
     s_true in {0.7,0.9,1.1,1.3}, both classes) never used in any
     design decision. Tests whether natural 12/12 was grid/seed
     overfit; sizes lineart s_hat bias off-grid.
+    Result (Report 17): natural adoption bar PASSED (12/12 vs M6,
+    err 31.381 vs M6 35.082, rho17 0.468, s bias -0.033) — s-MAP
+    GP adopted as natural-class base. Lineart guard FAILED fresh
+    (err 31.140 > 1.10x M6, 2/12 wins, s bias +0.242). M17c cap
+    class-conditional: natural 0/24 wins, lineart 16/24; universal
+    cap DISPROVEN at tau=0.05||y||.
+M19 misfit-gated variants (Report 17 pre-registered spec): gate
+    G = [gamma13 <= 1.0] (Whittle floor hit, from y alone; fresh
+    lineart 9/12 vs natural 2/12). M19a = M17c if G else M17;
+    M19b = GP member at max(0.5, s_hat-0.2) if G else M17.
+    Adoption judged only on 24 new untouched cases (seeds 7-9,
+    s_true in {0.75,0.95,1.15,1.35}); existing 48 sanity only.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -445,6 +457,22 @@ def one(kind, seed, s_true):
           f"err_M17c={e['M17c']:.3f} err_M17={e['M17']:.3f} "
           f"cap_scale={e['cap17']:.3f} "
           f"M17c<M17={e['M17c'] < e['M17']}")
+    # M19: misfit-gated variants (Report 17 spec). Gate from y
+    # alone: gamma13 floor hit. s_hat = MAP grid point (weights
+    # collapse, Report 16); shrink member is two grid steps down.
+    gate = gamma13 <= 1.0
+    e["gate19"] = gate
+    e["s_true"] = s_true
+    x19a = x17c if gate else x17
+    idx_map = int(np.argmin(nlls))
+    x19b = members[max(0, idx_map - 2)] if gate else x17
+    e["M19a"] = float(np.linalg.norm(x19a - x))
+    e["M19b"] = float(np.linalg.norm(x19b - x))
+    print(f"  M19 {kind} seed={seed} s_true={s_true}: gate={gate} "
+          f"gamma13={gamma13:.2f} s_map={float(s_grid[idx_map]):.2f} "
+          f"err_M19a={e['M19a']:.3f} err_M19b={e['M19b']:.3f} "
+          f"err_M17={e['M17']:.3f} err_M6={e['M6']:.3f} "
+          f"M19a<M6={e['M19a'] < e['M6']} M19b<M6={e['M19b'] < e['M6']}")
     return e
 
 
@@ -575,3 +603,46 @@ if __name__ == "__main__":
               f"mean err_M17={sum(v['M17'] for v in vals) / n:.3f} "
               f"mean cap_scale={sum(v['cap17'] for v in vals) / n:.3f} "
               f"M17c<M17 in {sum(v['M17c'] < v['M17'] for v in vals)}/{n}")
+
+    def m19_summary(label, by_kind):
+        for kind in sorted(by_kind):
+            vals = by_kind[kind]
+            n = len(vals)
+            for name in ("M19a", "M19b"):
+                print(f"SWEEP RESULT: {label} {name} {kind} "
+                      f"gate_hits={sum(v['gate19'] for v in vals)}/{n} "
+                      f"mean err={sum(v[name] for v in vals) / n:.3f} "
+                      f"mean err_M17={sum(v['M17'] for v in vals) / n:.3f} "
+                      f"mean err_M6={sum(v['M6'] for v in vals) / n:.3f} "
+                      f"mean err_fixed="
+                      f"{sum(v['Mfixed'] for v in vals) / n:.3f} "
+                      f"{name}<M6 in "
+                      f"{sum(v[name] < v['M6'] for v in vals)}/{n} "
+                      f"{name}<M17 in "
+                      f"{sum(v[name] < v['M17'] for v in vals)}/{n} "
+                      f"mean s_bias="
+                      f"{sum(v['s17_mean'] - v['s_true'] for v in vals) / n:+.3f}")
+
+    # M19 sanity on existing cases (adoption NOT judged here).
+    m19_summary("M19-design", m16_by_kind)
+    m19_summary("M19-fresh18", fresh_by_kind)
+    # M19 validation: 24 new untouched cases (Report 17 spec).
+    fresh2_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.75, 0.95, 1.15, 1.35):
+            for seed in (7, 8, 9):
+                e = one(kind, seed, s_true)
+                fresh2_by_kind.setdefault(kind, []).append(e)
+    m19_summary("M19-fresh2", fresh2_by_kind)
+    for kind in sorted(fresh2_by_kind):
+        vals = fresh2_by_kind[kind]
+        n = len(vals)
+        print(f"SWEEP RESULT: M19-fresh2 M17 {kind} mean err="
+              f"{sum(v['M17'] for v in vals) / n:.3f} "
+              f"mean err_M6={sum(v['M6'] for v in vals) / n:.3f} "
+              f"mean err_fixed={sum(v['Mfixed'] for v in vals) / n:.3f} "
+              f"mean rho17={sum(v['rho17'] for v in vals) / n:.3f} "
+              f"M17<M6 in {sum(v['M17'] < v['M6'] for v in vals)}/{n} "
+              f"max_w>0.9 in {sum(v['w17_max'] > 0.9 for v in vals)}/{n} "
+              f"mean s_bias="
+              f"{sum(v['s17_mean'] - v['s_true'] for v in vals) / n:+.3f}")
