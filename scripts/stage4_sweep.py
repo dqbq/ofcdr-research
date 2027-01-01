@@ -236,6 +236,43 @@ M28 MAD-Laplacian gated sigma estimation (Report 26
     wins vs M6 >= 9/12; MAD hat within factor 2 of
     sigma_true in >= 18/24 per block. No estimator or
     gate retuning on these cases either way.
+    Result (Report 27, CI 53202906543): FAILED both
+    blocks. Lineart passed (M28a M19b 24.093 vs M17
+    26.660, M6 26.816; M28b 23.742 vs M17 24.816, M6
+    28.317, 12/12). Natural failed the wins clause
+    (M28a 34.973 vs 1.02x M17 = 35.261 mean pass but
+    8/12 vs M6; M28b 39.385 vs M6 37.639, 6/12) and
+    the accuracy clause (MAD hat within-2x 15/24 in
+    BOTH blocks vs >= 18/24). Diagnosis: MAD hat is
+    biased HIGH on natural at low s_true (0.216-0.336
+    at s_true <= 0.9; signal Laplacian response is not
+    sparse there), accurate on lineart (0.048-0.074).
+    Mirror image of the Whittle hat (biased low).
+    Neither classical point estimator identifies sigma
+    in this regime - DISPROVEN for both as specified.
+M29 sigma identifiability diagnostic (Report 27
+    pre-registered spec): NO reconstruction, NO new
+    point estimator. For 24 fresh cases (seeds 43-45,
+    s_true in {0.8,1.0,1.3,1.5}, both classes,
+    sigma_true = 0.05) compute the Whittle profile
+    NLL(sigma) = min over (s, gamma, C) on the exact
+    M25 grids, and the likelihood-ratio set
+    {sigma : NLL(sigma) - NLL_min <= 1.92} (95% for
+    1 dof if NLL = -log L + const). Report per case:
+    MLE, CI [lo, hi] on the grid, width factor hi/lo,
+    coverage of 0.05, exclusion of 0.5 (ci_hi < 0.5)
+    and of 0.005 (ci_lo > 0.005), MAD hat, and whether
+    the [min, max] bracket of the two biased hats
+    covers 0.05. Decision fixed in advance: coverage
+    >= 20/24 AND median width factor <= 4 AND 0.5
+    excluded in >= 18/24 => sigma IS identifiable from
+    y under this model class and the next step is a
+    gated profile-CI policy (override claimed only
+    when it lies outside the CI). Otherwise sigma is
+    NOT point-identifiable here and the policy must be
+    robust/minimax over a sigma interval, not another
+    estimator. Bracket coverage is reported as a
+    secondary diagnostic only; it adopts nothing.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -517,6 +554,71 @@ def m28_mad_sigma_hat(y):
            - 2.0 * y[1:-1, 2:]
            + y[2:, :-2] - 2.0 * y[2:, 1:-1] + y[2:, 2:])
     return float(np.median(np.abs(lap)) / (0.6745 * 6.0))
+
+
+def m29_sigma_profile(y):
+    """Report 27 spec: Whittle profile NLL over sigma.
+
+    Identical grids and C-profiling to m25_sigma_hat, but
+    returns the full profile [(sigma, min NLL)] instead of
+    only the argmin, so the likelihood-ratio set measures
+    whether sigma is identifiable at all once (s, gamma, C)
+    are free nuisance parameters. Diagnostic only.
+    """
+    n = y.shape[0]
+    fy = 2 * ex.math.pi * np.fft.fftfreq(n)
+    FX, FY = np.meshgrid(fy, fy)
+
+    def axis_alias(v):
+        a = v / 2.0
+        b = a + ex.math.pi
+        b = np.where(b > ex.math.pi, b - 2 * ex.math.pi, b)
+        return a, b
+
+    ax0, ax1 = axis_alias(FX.ravel())
+    ay0, ay1 = axis_alias(FY.ravel())
+    w2 = np.column_stack([ax0**2 + ay0**2, ax0**2 + ay1**2,
+                          ax1**2 + ay0**2, ax1**2 + ay1**2])
+    power = (np.abs(np.fft.fft2(y))**2).ravel()
+    keep = np.ones_like(power, dtype=bool)
+    keep[0] = False  # DC bin
+    w2, power = w2[keep], power[keep]
+
+    def profile_nll(v, noise):
+        lo, hi = -20.0, 20.0
+        gr = (ex.math.sqrt(5.0) - 1.0) / 2.0
+        c1, c2 = hi - gr * (hi - lo), lo + gr * (hi - lo)
+
+        def nll(log_c):
+            var = ex.math.exp(log_c) * v + noise
+            return float((np.log(var) + power / var).sum())
+
+        f1, f2 = nll(c1), nll(c2)
+        for _ in range(40):
+            if f1 < f2:
+                hi, c2, f2 = c2, c1, f1
+                c1 = hi - gr * (hi - lo)
+                f1 = nll(c1)
+            else:
+                lo, c1, f1 = c1, c2, f2
+                c2 = lo + gr * (hi - lo)
+                f2 = nll(c2)
+        return nll(0.5 * (lo + hi))
+
+    profile = []
+    for k in range(13):
+        sigma_cand = 10.0 ** (-3.0 + 0.25 * k)
+        noise = float(n * n) * sigma_cand**2
+        best = None
+        for s in np.arange(0.40, 1.601, 0.1):
+            gauss = np.exp(-s * s * w2)
+            for gamma in np.arange(1.0, 3.001, 0.2):
+                v = (gauss * (1.0 + w2) ** (-gamma)).sum(axis=1)
+                val = profile_nll(v, noise)
+                if best is None or val < best:
+                    best = val
+        profile.append((float(sigma_cand), float(best)))
+    return profile
 
 
 def one(kind, seed, s_true, sigma=0.001, sigma_assumed=None,
@@ -1056,3 +1158,63 @@ if __name__ == "__main__":
     print(f"SWEEP RESULT: M28b-mad-gated-claimed-wrong "
           f"mad_hat within2x {within2_28b}/{len(all28b)} "
           f"hats={sorted(round(v['sigma_hat'], 5) for v in all28b)}")
+
+    # M29: sigma identifiability diagnostic (Report 27
+    # spec). No reconstruction; profile likelihood only.
+    m29_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (43, 44, 45):
+                ex.rng = np.random.default_rng(seed)
+                ex.S_TRUE = s_true
+                x29 = ex.make_truth(kind)
+                y29 = ex.degrade(x29, s_true) + 0.05 * \
+                    ex.rng.normal(size=(ex.N // 2, ex.N // 2))
+                prof = m29_sigma_profile(y29)
+                nll_min = min(v for _, v in prof)
+                mle = min(prof, key=lambda t: t[1])[0]
+                ci = [sg for sg, v in prof
+                      if v - nll_min <= 1.92]
+                lo29, hi29 = min(ci), max(ci)
+                mad29 = m28_mad_sigma_hat(y29)
+                row = {
+                    "kind": kind, "s_true": s_true,
+                    "seed": seed, "mle": mle,
+                    "lo": lo29, "hi": hi29,
+                    "width": hi29 / lo29,
+                    "covers": lo29 <= 0.05 <= hi29,
+                    "excl_hi": hi29 < 0.5,
+                    "excl_lo": lo29 > 0.005,
+                    "mad": mad29,
+                    "bracket": min(mle, mad29) <= 0.05
+                    <= max(mle, mad29),
+                }
+                m29_rows.append(row)
+                print(f"  M29 {kind} seed={seed} "
+                      f"s_true={s_true}: mle={mle:.5f} "
+                      f"ci=[{lo29:.5f},{hi29:.5f}] "
+                      f"width={row['width']:.2f}x "
+                      f"covers={row['covers']} "
+                      f"excl0.5={row['excl_hi']} "
+                      f"excl0.005={row['excl_lo']} "
+                      f"mad={mad29:.5f} "
+                      f"bracket={row['bracket']}")
+    widths29 = sorted(r["width"] for r in m29_rows)
+    med29 = 0.5 * (widths29[11] + widths29[12])
+    print(f"SWEEP RESULT: M29-identifiability "
+          f"covers {sum(r['covers'] for r in m29_rows)}/24 "
+          f"median_width {med29:.2f}x "
+          f"max_width {widths29[-1]:.2f}x "
+          f"excl0.5 {sum(r['excl_hi'] for r in m29_rows)}/24 "
+          f"excl0.005 {sum(r['excl_lo'] for r in m29_rows)}/24 "
+          f"bracket_covers "
+          f"{sum(r['bracket'] for r in m29_rows)}/24")
+    for kind in ("natural", "lineart"):
+        rows_k = [r for r in m29_rows if r["kind"] == kind]
+        w_k = sorted(r["width"] for r in rows_k)
+        print(f"SWEEP RESULT: M29-identifiability {kind} "
+              f"covers {sum(r['covers'] for r in rows_k)}/12 "
+              f"median_width {0.5 * (w_k[5] + w_k[6]):.2f}x "
+              f"excl0.5 {sum(r['excl_hi'] for r in rows_k)}/12 "
+              f"bracket_covers "
+              f"{sum(r['bracket'] for r in rows_k)}/12")
