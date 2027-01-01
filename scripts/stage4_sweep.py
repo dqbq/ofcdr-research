@@ -84,6 +84,20 @@ M17 evidence-weighted s-ensemble GP (Report 15 pre-registered
     variance model (gamma=2, C=c13). Proper Bayesian model
     averaging; reports max weight + weighted mean s to detect
     collapse to s-MAP selection.
+    Result (Report 16): direction bar + guard passed both classes
+    (rho17 0.554/0.511, natural err 30.775 vs M6 36.649, 12/12;
+    lineart err 29.832, 5/12), but max weight >0.9 in 24/24 —
+    declared s-MAP selection in disguise, ensemble language
+    dropped. s_hat bias -0.04 natural, +0.20 lineart.
+M17c certificate-capped M17 (Report 16 spec, Report 15 gate):
+    x17c = capped(x0, x17-x0, tau) exactly as M6c capped M6.
+    Diagnostic against a strong base; adopted only if mean err
+    improves on both classes on the M18 fresh cases.
+M18 fresh-case validation (Report 16 pre-registered spec):
+    identical pipeline, 24 fresh cases (seeds 4-6, off-grid
+    s_true in {0.7,0.9,1.1,1.3}, both classes) never used in any
+    design decision. Tests whether natural 12/12 was grid/seed
+    overfit; sizes lineart s_hat bias off-grid.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -423,6 +437,14 @@ def one(kind, seed, s_true):
           f"rho17={e['rho17']:.3f} rho16={e['rho16']:.3f} "
           f"max_w={e['w17_max']:.3f} s_mean={e['s17_mean']:.3f} "
           f"M17<M6={e['M17'] < e['M6']} M17<fixed={e['M17'] < e['Mfixed']}")
+    # M17c: certificate-capped M17 (Report 16 spec)
+    x17c = capped(x0, x17 - x0, tau)
+    e["M17c"] = float(np.linalg.norm(x17c - x))
+    e["cap17"] = cap_scale(x17 - x0, tau)
+    print(f"  M17c {kind} seed={seed} s_true={s_true}: "
+          f"err_M17c={e['M17c']:.3f} err_M17={e['M17']:.3f} "
+          f"cap_scale={e['cap17']:.3f} "
+          f"M17c<M17={e['M17c'] < e['M17']}")
     return e
 
 
@@ -521,3 +543,35 @@ if __name__ == "__main__":
               f"M17<M6 in {sum(v['M17'] < v['M6'] for v in vals)}/{n} "
               f"M17<fixed in {sum(v['M17'] < v['Mfixed'] for v in vals)}/{n} "
               f"max_w>0.9 in {sum(v['w17_max'] > 0.9 for v in vals)}/{n}")
+        print(f"SWEEP RESULT: M17c {kind} mean err="
+              f"{sum(v['M17c'] for v in vals) / n:.3f} "
+              f"mean err_M17={sum(v['M17'] for v in vals) / n:.3f} "
+              f"mean cap_scale={sum(v['cap17'] for v in vals) / n:.3f} "
+              f"M17c<M17 in {sum(v['M17c'] < v['M17'] for v in vals)}/{n}")
+    # M18: fresh-case validation (Report 16 spec) — seeds 4-6,
+    # off-grid s_true, identical pipeline via one().
+    fresh_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.7, 0.9, 1.1, 1.3):
+            for seed in (4, 5, 6):
+                e = one(kind, seed, s_true)
+                e["s_true"] = s_true
+                fresh_by_kind.setdefault(kind, []).append(e)
+    for kind in sorted(fresh_by_kind):
+        vals = fresh_by_kind[kind]
+        n = len(vals)
+        print(f"SWEEP RESULT: M18-fresh M17 {kind} mean err="
+              f"{sum(v['M17'] for v in vals) / n:.3f} "
+              f"mean err_M6={sum(v['M6'] for v in vals) / n:.3f} "
+              f"mean err_fixed={sum(v['Mfixed'] for v in vals) / n:.3f} "
+              f"mean rho17={sum(v['rho17'] for v in vals) / n:.3f} "
+              f"M17<M6 in {sum(v['M17'] < v['M6'] for v in vals)}/{n} "
+              f"M17<fixed in {sum(v['M17'] < v['Mfixed'] for v in vals)}/{n} "
+              f"max_w>0.9 in {sum(v['w17_max'] > 0.9 for v in vals)}/{n} "
+              f"mean s_bias="
+              f"{sum(v['s17_mean'] - v['s_true'] for v in vals) / n:+.3f}")
+        print(f"SWEEP RESULT: M18-fresh M17c {kind} mean err="
+              f"{sum(v['M17c'] for v in vals) / n:.3f} "
+              f"mean err_M17={sum(v['M17'] for v in vals) / n:.3f} "
+              f"mean cap_scale={sum(v['cap17'] for v in vals) / n:.3f} "
+              f"M17c<M17 in {sum(v['M17c'] < v['M17'] for v in vals)}/{n}")
