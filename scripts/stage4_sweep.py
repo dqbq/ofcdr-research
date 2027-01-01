@@ -8,6 +8,10 @@ M7  Family-agreement predicted detail (as M5, no oracle) but seeded from
     the Wiener correction direction instead of the TV correction, then
     certificate-capped. Tests whether direction source, not the
     family-agreement rule, is the limiting factor vs Wiener.
+M8o Oracle-alpha diagnostic (NOT a method): closed-form best scalar
+    alpha* = <x-x0, z>/||z||^2 for z = Wiener correction and z = M7
+    detail, vs the cap scale actually applied. Separates wrong-scale
+    (cap) loss from wrong-direction loss, per case (Report 5).
 """
 import numpy as np
 import stage4_experiment as ex
@@ -34,6 +38,19 @@ def capped(x0, z, tau):
     return x0 + z * min(1.0, tau / max(rho, 1e-12))
 
 
+def cap_scale(z, tau):
+    return min(1.0, tau / max(ex.family_response(z), 1e-12))
+
+
+def oracle_alpha(x0, x, z):
+    """Best scalar multiple of z approximating x-x0 (diagnostic only)."""
+    zz = float((z * z).sum())
+    if zz < 1e-30:
+        return 0.0, float(np.linalg.norm(x - x0))
+    a = float(((x - x0) * z).sum()) / zz
+    return a, float(np.linalg.norm(x0 + a * z - x))
+
+
 def one(kind, seed, s_true):
     ex.rng = np.random.default_rng(seed)
     ex.S_TRUE = s_true
@@ -52,16 +69,24 @@ def one(kind, seed, s_true):
     e = {k: float(np.linalg.norm(v - x))
          for k, v in (("M0", x0), ("M5", x5), ("M6", x6),
                       ("M6c", x6c), ("M7", x7))}
+    a6, e6o = oracle_alpha(x0, x, x6 - x0)
+    a7, e7o = oracle_alpha(x0, x, z7)
+    e["M8o6"], e["M8o7"] = e6o, e7o
     print(f"{kind} seed={seed} s_true={s_true}: "
           + " ".join(f"{k} {v:.3f}" for k, v in e.items())
           + f" | M5<M0={e['M5'] < e['M0']} M5<M6={e['M5'] < e['M6']}"
           + f" M7<M6={e['M7'] < e['M6']} M7<M5={e['M7'] < e['M5']}"
           + f" M6c<M6={e['M6c'] < e['M6']}")
+    print(f"  M8o {kind} seed={seed} s_true={s_true}: "
+          f"alpha*_wiener={a6:.3f} cap_wiener={cap_scale(x6 - x0, tau):.3f} "
+          f"err_oracle_wiener={e6o:.3f} | alpha*_M7={a7:.3f} "
+          f"cap_M7={cap_scale(z7, tau):.3f} err_oracle_M7={e7o:.3f}")
     return e
 
 
 if __name__ == "__main__":
-    keys = ("M5<M0", "M5<M6", "M7<M6", "M7<M5", "M6c<M6", "M7<M0")
+    keys = ("M5<M0", "M5<M6", "M7<M6", "M7<M5", "M6c<M6", "M7<M0",
+            "M8o6<M6", "M8o7<M6", "M8o7<M8o6")
     wins = dict.fromkeys(keys, 0)
     total = 0
     for kind in ("natural", "lineart"):
@@ -74,6 +99,9 @@ if __name__ == "__main__":
                 wins["M7<M5"] += e["M7"] < e["M5"]
                 wins["M6c<M6"] += e["M6c"] < e["M6"]
                 wins["M7<M0"] += e["M7"] < e["M0"]
+                wins["M8o6<M6"] += e["M8o6"] < e["M6"]
+                wins["M8o7<M6"] += e["M8o7"] < e["M6"]
+                wins["M8o7<M8o6"] += e["M8o7"] < e["M8o6"]
                 total += 1
     for k in keys:
         print(f"SWEEP RESULT: {k} in {wins[k]}/{total} cases")
