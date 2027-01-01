@@ -140,6 +140,17 @@ M22 sigma overestimate (Report 20 pre-registered spec):
     over-damping direction). 24 new cases seeds 16-18,
     s_true in {0.65,0.95,1.20,1.45}, both classes. Same pass
     clauses as M20/M21.
+    Result (Report 21, CI 53193474476): PASSED both classes.
+    Lineart M19b 21.904 vs M17 26.405, M6 28.142, gate 9/12,
+    12/12 vs M6; natural M19b 31.562 = M17, gate 0/12,
+    12/12 vs M6.
+M23 high-noise sigma underestimate (Report 21 pre-registered
+    spec): sigma_true = 0.05 (50x original, 5x M20/M21),
+    sigma_assumed = 0.005 (10x underestimate at high noise -
+    tests Report 20 conjecture that robustness was a low-noise
+    artefact). 24 new cases seeds 19-21,
+    s_true in {0.7,1.0,1.3,1.5}, both classes. Same pass
+    clauses as M20-M22.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -709,3 +720,14 @@ if __name__ == "__main__":
                         sigma_assumed=0.01)
                 m22_by_kind.setdefault(kind, []).append(e)
     m19_summary("M22-sigma-over10x", m22_by_kind)
+
+    # M23: high-noise sigma underestimate, true 0.05 assumed
+    # 0.005 (Report 21 spec).
+    m23_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.7, 1.0, 1.3, 1.5):
+            for seed in (19, 20, 21):
+                e = one(kind, seed, s_true, sigma=0.05,
+                        sigma_assumed=0.005)
+                m23_by_kind.setdefault(kind, []).append(e)
+    m19_summary("M23-sigma005-under10x", m23_by_kind)
