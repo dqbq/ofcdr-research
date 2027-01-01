@@ -19,6 +19,11 @@ M9  Joint (s, alpha) family-consistency estimator on z7, no oracle,
 M10 Spectral s_hat diagnostic (Report 7 pre-registered spec): radial
     power spectrum of y, log P(r) = a - 2 beta log r - s^2 r^2 fit
     per grid s over r in [0.3, 2.5]; no reconstruction, no oracle.
+    REJECTED in Report 8 (6/24 within 0.2; wrong frequency scale,
+    alias terms ignored).
+M10b Alias-aware spectral s_hat (Report 8 pre-registered spec): same
+    bins, forward model log P_y(rho) = a + logsumexp over the 4 HR
+    alias modes of (-2 beta log|w_k| - s^2 |w_k|^2); grid s, beta.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -95,6 +100,42 @@ def m10_spectral_s(y):
     return s_hat, beta_hat
 
 
+def m10b_alias_s(y):
+    """Report 8 spec: alias-aware spectral s estimate from y alone."""
+    n = y.shape[0]  # LR size; HR is 2n
+    fy = 2 * ex.math.pi * np.fft.fftfreq(n)
+    FX, FY = np.meshgrid(fy, fy)
+    rho = np.sqrt(FX**2 + FY**2).ravel()
+    power = (np.abs(np.fft.fft2(y))**2).ravel()
+    keep = (rho >= 0.3) & (rho <= 2.5) & (power > 0)
+    # HR alias modes per LR bin: per axis w in {rho_axis/2, rho_axis/2 +- pi}
+    def axis_alias(v):
+        a = v / 2.0
+        b = a + ex.math.pi
+        b = np.where(b > ex.math.pi, b - 2 * ex.math.pi, b)
+        return a, b
+    ax0, ax1 = axis_alias(FX.ravel()[keep])
+    ay0, ay1 = axis_alias(FY.ravel()[keep])
+    w2 = np.column_stack([ax0**2 + ay0**2, ax0**2 + ay1**2,
+                          ax1**2 + ay0**2, ax1**2 + ay1**2])
+    logw2 = np.log(np.maximum(w2, 1e-12))
+    logp = np.log(power[keep])
+    best = None
+    for s in np.arange(0.40, 1.601, 0.05):
+        base = -s * s * w2
+        for beta in np.arange(0.0, 2.001, 0.05):
+            terms = base - beta * logw2  # -2 beta log|w| = -beta log w2
+            m = terms.max(axis=1)
+            model = m + np.log(np.exp(terms - m[:, None]).sum(axis=1))
+            resid = logp - model
+            resid = resid - resid.mean()  # fit intercept a
+            sse = float((resid**2).sum())
+            if best is None or sse < best[0]:
+                best = (sse, float(s), float(beta))
+    _, s_hat, beta_hat = best
+    return s_hat, beta_hat
+
+
 def one(kind, seed, s_true):
     ex.rng = np.random.default_rng(seed)
     ex.S_TRUE = s_true
@@ -135,6 +176,11 @@ def one(kind, seed, s_true):
     print(f"  M10 {kind} seed={seed} s_true={s_true}: s_hat={s10:.2f} "
           f"beta_hat={beta10:.3f} abs_err={abs(s10 - s_true):.2f} "
           f"within0.2={abs(s10 - s_true) <= 0.2}")
+    s10b, beta10b = m10b_alias_s(y)
+    e["M10b_s_hat"] = s10b
+    print(f"  M10b {kind} seed={seed} s_true={s_true}: s_hat={s10b:.2f} "
+          f"beta_hat={beta10b:.3f} abs_err={abs(s10b - s_true):.2f} "
+          f"within0.2={abs(s10b - s_true) <= 0.2}")
     return e
 
 
@@ -145,6 +191,8 @@ if __name__ == "__main__":
     total = 0
     m10_within = 0
     m10_by_strue = {}
+    m10b_within = 0
+    m10b_by_strue = {}
     for kind in ("natural", "lineart"):
         for s_true in (0.6, 1.0, 1.2, 1.4):
             for seed in (1, 2, 3):
@@ -163,6 +211,8 @@ if __name__ == "__main__":
                 wins["M9<M0"] += e["M9"] < e["M0"]
                 m10_within += abs(e["M10_s_hat"] - s_true) <= 0.2
                 m10_by_strue.setdefault(s_true, []).append(e["M10_s_hat"])
+                m10b_within += abs(e["M10b_s_hat"] - s_true) <= 0.2
+                m10b_by_strue.setdefault(s_true, []).append(e["M10b_s_hat"])
                 total += 1
     for k in keys:
         print(f"SWEEP RESULT: {k} in {wins[k]}/{total} cases")
@@ -170,4 +220,9 @@ if __name__ == "__main__":
     for s_true in sorted(m10_by_strue):
         vals = m10_by_strue[s_true]
         print(f"SWEEP RESULT: M10 mean s_hat at s_true={s_true}: "
+              f"{sum(vals) / len(vals):.3f} (n={len(vals)})")
+    print(f"SWEEP RESULT: M10b |s_hat-s_true|<=0.2 in {m10b_within}/{total} cases")
+    for s_true in sorted(m10b_by_strue):
+        vals = m10b_by_strue[s_true]
+        print(f"SWEEP RESULT: M10b mean s_hat at s_true={s_true}: "
               f"{sum(vals) / len(vals):.3f} (n={len(vals)})")
