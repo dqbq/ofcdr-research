@@ -68,13 +68,12 @@ def tv_grad(x):
     return -(np.roll(wx, 1, 1) - wx + np.roll(wy, 1, 0) - wy)
 
 
-def m1_tvtv(x0, y, iters=300, beta=0.5, step=0.002):
+def m1_tvtv(x0, y, iters=500, beta=0.5, step=0.001, lam=2.0):
     x = x0.copy()
     for _ in range(iters):
         g = tv_grad(x) + beta * tv_grad(x - x0)
+        g = g + lam * adjoint(degrade(x, S0) - y, S0)
         x = x - step * g
-        # consistency projection (approx): correct residual via baseline of residual
-        x = x + baseline(y - degrade(x, S0), S0)
     return x
 
 
