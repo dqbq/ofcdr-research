@@ -294,6 +294,34 @@ M30 robust sigma-interval ensemble (Report 28
     claimed-wrong sigma 0.5 (repair); (3) lineart
     err30 < err_M6 in >= 9/12 and natural mean err30
     <= 1.02x mean err_M17 at oracle sigma (do-no-harm).
+    Result (Report 29): lineart PASSED all clauses
+    (err30 26.040, ratio_oracle 1.014, 12/12 vs M6);
+    natural FAILED clause (1) ratio 1.062 > 1.05 and
+    clause (3) 35.457 > 1.02x33.383. Uniform average
+    is too blunt: the wrong 0.5 member pulls natural
+    reconstructions. Interval idea survives only in
+    lineart; not adopted as the sigma policy.
+M31 minimax-regret sigma-interval weights (Report 29
+    pre-registered spec, the Report 28 fail-fork):
+    still no sigma estimation. Candidates x_a = M19b
+    at assumed sigma_a in {0.005, 0.05, 0.5}. Choose
+    simplex weights w minimising worst-case regret
+    max_b ||sum_a w_a x_a - x_b||^2 over scenarios b
+    (grid step 0.05 over the simplex, deterministic;
+    x_b is the scenario-b reconstruction, so the term
+    is the excess squared error vs that scenario's own
+    output). Uniform w = M30 is in the feasible set,
+    so M31 worst-case regret <= M30's by construction
+    (PROVEN, finite grid). 24 fresh cases (seeds
+    49-51, s_true in {0.7,0.9,1.2,1.4}, both classes,
+    sigma_true = 0.05). Same clauses as M30, per
+    class: (1) mean err31 <= 1.05x oracle; (2) mean
+    err31 < wrong-0.5 mean; (3) lineart err31 < M6
+    in >= 9/12, natural mean err31 <= 1.02x M17
+    oracle. Pass both classes => adopt as sigma
+    policy, move to formula-level prior-art audit.
+    Fail => interval-robust sigma policy closed;
+    next is the prior-art audit on what stands.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -1301,3 +1329,89 @@ if __name__ == "__main__":
               f"/{n30} err30<wrong in "
               f"{sum(r['err30'] < r['err_wrong'] for r in rows30)}"
               f"/{n30}")
+
+    # M31: minimax-regret sigma-interval weights
+    # (Report 29 spec). No sigma estimation; weights
+    # chosen from member geometry alone, no truth.
+    m31_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.7, 0.9, 1.2, 1.4):
+            for seed in (49, 50, 51):
+                members31 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    members31[sg] = one(
+                        kind, seed, s_true, sigma=0.05,
+                        sigma_assumed=sg)
+                xs31 = [members31[sg]["_x19b"]
+                        for sg in (0.005, 0.05, 0.5)]
+                # Gram matrix of members; regret of w vs
+                # scenario b is ||Xw - x_b||^2 via Gram.
+                gram = np.array(
+                    [[float((a * b).sum()) for b in xs31]
+                     for a in xs31])
+                best_w, best_regret = None, None
+                steps = 20
+                for i in range(steps + 1):
+                    for j in range(steps + 1 - i):
+                        k = steps - i - j
+                        w = np.array([i, j, k]) / steps
+                        regrets = [
+                            float(w @ gram @ w
+                                  - 2.0 * (gram @ w)[b]
+                                  + gram[b, b])
+                            for b in range(3)]
+                        worst = max(regrets)
+                        if best_regret is None or \
+                                worst < best_regret:
+                            best_regret = worst
+                            best_w = w
+                x31 = sum(float(best_w[a]) * xs31[a]
+                          for a in range(3))
+                x_true31 = members31[0.05]["_x_true"]
+                row31 = {
+                    "kind": kind,
+                    "err31": float(np.linalg.norm(
+                        x31 - x_true31)),
+                    "err_oracle": members31[0.05]["M19b"],
+                    "err_wrong": members31[0.5]["M19b"],
+                    "err_low": members31[0.005]["M19b"],
+                    "err_m6": members31[0.05]["M6"],
+                    "err_m17_oracle":
+                        members31[0.05]["M17"],
+                    "w": best_w,
+                }
+                m31_rows.append(row31)
+                print(f"  M31 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      f"err31={row31['err31']:.3f} "
+                      f"oracle={row31['err_oracle']:.3f} "
+                      f"wrong0.5={row31['err_wrong']:.3f} "
+                      f"low0.005={row31['err_low']:.3f} "
+                      f"M6={row31['err_m6']:.3f} "
+                      f"M17oracle="
+                      f"{row31['err_m17_oracle']:.3f} "
+                      f"w=({best_w[0]:.2f},"
+                      f"{best_w[1]:.2f},{best_w[2]:.2f})")
+    for kind in ("natural", "lineart"):
+        rows31 = [r for r in m31_rows if r["kind"] == kind]
+        n31 = len(rows31)
+        mean31 = {k: sum(r[k] for r in rows31) / n31
+                  for k in ("err31", "err_oracle",
+                            "err_wrong", "err_low",
+                            "err_m6", "err_m17_oracle")}
+        wmean = sum(r["w"] for r in rows31) / n31
+        print(f"SWEEP RESULT: M31-minimax {kind} "
+              f"mean err31={mean31['err31']:.3f} "
+              f"oracle={mean31['err_oracle']:.3f} "
+              f"ratio_oracle="
+              f"{mean31['err31'] / mean31['err_oracle']:.3f} "
+              f"wrong0.5={mean31['err_wrong']:.3f} "
+              f"low0.005={mean31['err_low']:.3f} "
+              f"M6={mean31['err_m6']:.3f} "
+              f"M17oracle={mean31['err_m17_oracle']:.3f} "
+              f"err31<M6 in "
+              f"{sum(r['err31'] < r['err_m6'] for r in rows31)}"
+              f"/{n31} err31<wrong in "
+              f"{sum(r['err31'] < r['err_wrong'] for r in rows31)}"
+              f"/{n31} mean_w=({wmean[0]:.3f},"
+              f"{wmean[1]:.3f},{wmean[2]:.3f})")
