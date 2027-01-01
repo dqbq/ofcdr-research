@@ -322,6 +322,19 @@ M31 minimax-regret sigma-interval weights (Report 29
     policy, move to formula-level prior-art audit.
     Fail => interval-robust sigma policy closed;
     next is the prior-art audit on what stands.
+M32 sigma-asymmetry crossover test (Report 30
+    pre-registered spec, Theorem 10): fixed GP member
+    at s=s_true, gamma=2, C=c13 from oracle-sigma run;
+    only assumed sigma varies {0.005, 0.05, 0.5} with
+    sigma_true=0.05 (variance factor r=100 both ways).
+    Predictor: Theorem 10 excess difference summed
+    over alias groups, weights ||Pa||^2/(d(t+1)),
+    t=q/d, q=C*sum_k exp(-s^2 w2)(1+w2)^-2,
+    ||Pa||^2=sum_k (4C g_k (1+w2)^-2)^2, d=32^2*0.05^2.
+    24 fresh cases seeds 52-54, s_true in
+    {0.75,0.95,1.25,1.45}, both classes. Pass: per-class
+    mean err_over^2-err_under^2 sign = predicted sign
+    in both classes AND per-case sign agreement >=15/24.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -874,6 +887,8 @@ def one(kind, seed, s_true, sigma=0.001, sigma_assumed=None,
     e["M19b"] = float(np.linalg.norm(x19b - x))
     e["_x19b"] = x19b
     e["_x_true"] = x
+    e["_y"] = y
+    e["_c13"] = c13
     print(f"  M19 {kind} seed={seed} s_true={s_true}: gate={gate} "
           f"gamma13={gamma13:.2f} s_map={float(s_grid[idx_map]):.2f} "
           f"err_M19a={e['M19a']:.3f} err_M19b={e['M19b']:.3f} "
@@ -1415,3 +1430,74 @@ if __name__ == "__main__":
               f"{sum(r['err31'] < r['err_wrong'] for r in rows31)}"
               f"/{n31} mean_w=({wmean[0]:.3f},"
               f"{wmean[1]:.3f},{wmean[2]:.3f})")
+
+    # M32: Theorem 10 crossover prediction (Report 30
+    # spec). Fixed GP member, only assumed sigma varies.
+    m32_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.75, 0.95, 1.25, 1.45):
+            for seed in (52, 53, 54):
+                base32 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y32, c32 = base32["_y"], base32["_c13"]
+                x_true32 = base32["_x_true"]
+                errs32 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    x32 = m12_posterior(y32, s_true, 2.0, c32,
+                                        sigma=sg)
+                    errs32[sg] = float(np.linalg.norm(
+                        x32 - x_true32))
+                n32 = y32.shape[0]
+                idx32 = [np.arange(n32), np.arange(n32) + n32]
+                w2_32 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx32[a], idx32[b])]
+                     for b in range(2)]) for a in range(2)])
+                g32 = np.exp(-0.5 * s_true * s_true * w2_32)
+                q32 = c32 * (g32 * g32
+                             * (1.0 + w2_32) ** (-2.0)).sum(
+                                 axis=(0, 1))
+                pa32 = (4.0 * c32 * g32
+                        * (1.0 + w2_32) ** (-2.0))
+                pa2_32 = (pa32 * pa32).sum(axis=(0, 1))
+                d32 = float(n32 * n32) * 0.05 ** 2
+                t32 = q32 / d32
+                r32 = 100.0
+                wgt32 = pa2_32 / (d32 * (t32 + 1.0))
+                pred32 = float((wgt32 * (
+                    1.0 / (t32 + r32) ** 2
+                    - 1.0 / (r32 * t32 + 1.0) ** 2)).sum())
+                realised32 = errs32[0.5] ** 2 - errs32[0.005] ** 2
+                row32 = {"kind": kind, "pred": pred32,
+                         "realised": realised32,
+                         "err_over": errs32[0.5],
+                         "err_under": errs32[0.005],
+                         "err_oracle": errs32[0.05],
+                         "agree": (pred32 > 0) == (realised32 > 0)}
+                m32_rows.append(row32)
+                print(f"  M32 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      f"err_over={errs32[0.5]:.3f} "
+                      f"err_under={errs32[0.005]:.3f} "
+                      f"err_oracle={errs32[0.05]:.3f} "
+                      f"pred_sign={'+' if pred32 > 0 else '-'} "
+                      f"realised={realised32:.2f} "
+                      f"agree={row32['agree']}")
+    agree32 = sum(r["agree"] for r in m32_rows)
+    for kind in ("natural", "lineart"):
+        rows32 = [r for r in m32_rows if r["kind"] == kind]
+        n32c = len(rows32)
+        mean32 = {k: sum(r[k] for r in rows32) / n32c
+                  for k in ("err_over", "err_under",
+                            "err_oracle", "realised")}
+        pred_mean32 = sum(r["pred"] for r in rows32) / n32c
+        print(f"SWEEP RESULT: M32-crossover {kind} "
+              f"mean err_over={mean32['err_over']:.3f} "
+              f"err_under={mean32['err_under']:.3f} "
+              f"err_oracle={mean32['err_oracle']:.3f} "
+              f"mean_realised_diff={mean32['realised']:.2f} "
+              f"pred_sign={'+' if pred_mean32 > 0 else '-'} "
+              f"class_sign_match="
+              f"{(pred_mean32 > 0) == (mean32['realised'] > 0)} "
+              f"agree={sum(r['agree'] for r in rows32)}/{n32c}")
+    print(f"SWEEP RESULT: M32-crossover overall "
+          f"sign_agreement={agree32}/{len(m32_rows)}")
