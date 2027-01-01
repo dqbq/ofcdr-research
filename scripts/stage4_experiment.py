@@ -115,6 +115,28 @@ def least_visible_detail(x0, x_true, energy):
     return energy * z
 
 
+def family_agreement_detail(x0, x_true, corr_init, energy):
+    """M4 candidate 3 (oracle response pattern ablation): match family
+    response pattern of true detail, direction initialised from M1
+    correction (no oracle sign), norm fixed to oracle energy."""
+    rhat = [float(np.linalg.norm(degrade(x_true - x0, s))) for s in FAMILY_S]
+    z = corr_init - baseline(degrade(corr_init, S0), S0)
+    n = np.linalg.norm(z)
+    z = z / max(n, 1e-12) * energy
+    for _ in range(120):
+        g = np.zeros_like(z)
+        for s, rh in zip(FAMILY_S, rhat):
+            az = degrade(z, s)
+            r = float(np.linalg.norm(az))
+            if r > 1e-12:
+                g += 2.0 * (r - rh) / r * adjoint(az, s)
+        g = g - baseline(degrade(g, S0), S0)
+        z = z - 0.02 * g
+        z = z - baseline(degrade(z, S0), S0)
+        z = z / max(np.linalg.norm(z), 1e-12) * energy
+    return z
+
+
 def run(kind):
     x = make_truth(kind)
     y = degrade(x, S_TRUE) + 0.001 * rng.normal(size=(N // 2, N // 2))
@@ -138,6 +160,12 @@ def run(kind):
         print(f"{name}: ground-truth error {err:.4f} | family response {rho_h:.4f}")
     e = {k: float(np.linalg.norm(v - x)) for k, v in results.items()}
     print(f"M2 beats M1 under mismatch: {e['M2'] < e['M1']}")
+    z4 = family_agreement_detail(x0, x, corr, energy)
+    rho4 = family_response(z4)
+    results["M4"] = x0 + z4 * min(1.0, tau / max(rho4, 1e-12))
+    e["M4"] = float(np.linalg.norm(results["M4"] - x))
+    print(f"M4: ground-truth error {e['M4']:.4f} | family response {family_response(results['M4'] - x0):.4f}")
+    print(f"M4 beats M0 under mismatch: {e['M4'] < e['M0']}")
     print(f"M3 beats M0 and M1 under mismatch: {e['M3'] < e['M0'] and e['M3'] < e['M1']}")
     return e
 
