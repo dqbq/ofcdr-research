@@ -190,6 +190,20 @@ M26 do-no-harm sigma estimation (Report 24 pre-registered
     seeds 28-30, s_true in {0.8,1.0,1.3,1.5}, both classes.
     Pass = same clauses as M20-M25 AND sigma_hat within
     factor 2 of sigma_true in >= 18/24.
+    Result (Report 25, CI 53198857727): FAILED natural
+    clause marginally. Lineart M19b 26.941 vs M17 27.278,
+    M6 29.444 (pass); natural M19b 34.190 vs 1.02x M17
+    = 34.165 (fail by 0.025), 11/12 vs M6; sigma_hat
+    within 2x 19/24. Always-estimate is not do-no-harm.
+M27 gated sigma estimation (Report 25 pre-registered spec):
+    sigma_hat overrides claimed sigma only on >=4x
+    disagreement (hat < claimed/4 or hat > 4x claimed),
+    else claimed is kept. Two fresh blocks, sigma_true
+    = 0.05: M27a claimed correct 0.05, seeds 31-33,
+    s_true in {0.75,0.95,1.25,1.45}; M27b claimed wrong
+    0.5, seeds 34-36, s_true in {0.85,1.05,1.35,1.5}.
+    Pass = same clauses as M20-M26 in BOTH blocks AND
+    sigma_hat within factor 2 in >= 18/24 per block.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -469,7 +483,19 @@ def one(kind, seed, s_true, sigma=0.001, sigma_assumed=None,
               f"sigma_claimed={sigma_assumed} "
               f"sigma_hat={sigma_hat:.5f} s25={s25:.2f} "
               f"gamma25={gamma25:.2f}")
-        sigma_assumed = sigma_hat
+        if estimate_sigma == "gated4":
+            # M27 (Report 25): override claimed sigma only on
+            # >=4x disagreement; else keep the claimed value.
+            if sigma_hat < sigma_assumed / 4.0 or \
+                    sigma_hat > 4.0 * sigma_assumed:
+                print(f"  M27 gate OPEN {kind} seed={seed}: "
+                      f"using sigma_hat={sigma_hat:.5f}")
+                sigma_assumed = sigma_hat
+            else:
+                print(f"  M27 gate closed {kind} seed={seed}: "
+                      f"keeping claimed {sigma_assumed}")
+        else:
+            sigma_assumed = sigma_hat
     x0 = ex.baseline(y)
     tau = 0.05 * float(np.linalg.norm(y))
     x1 = ex.m1_tvtv(x0, y)
@@ -889,3 +915,39 @@ if __name__ == "__main__":
     print(f"SWEEP RESULT: M26-sigma-est-donoharm sigma_hat within2x "
           f"{within2_26}/{len(all26)} "
           f"hats={sorted(round(v['sigma_hat'], 5) for v in all26)}")
+
+    # M27a: gated sigma estimation, claimed correct 0.05
+    # (Report 25 spec). Gate factor 4.
+    m27a_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.75, 0.95, 1.25, 1.45):
+            for seed in (31, 32, 33):
+                e = one(kind, seed, s_true, sigma=0.05,
+                        sigma_assumed=0.05,
+                        estimate_sigma="gated4")
+                m27a_by_kind.setdefault(kind, []).append(e)
+    m19_summary("M27a-gated-claimed-correct", m27a_by_kind)
+    all27a = [v for vals in m27a_by_kind.values() for v in vals]
+    within2_27a = sum(0.025 <= v["sigma_hat"] <= 0.10
+                      for v in all27a)
+    print(f"SWEEP RESULT: M27a-gated-claimed-correct sigma_hat "
+          f"within2x {within2_27a}/{len(all27a)} "
+          f"hats={sorted(round(v['sigma_hat'], 5) for v in all27a)}")
+
+    # M27b: gated sigma estimation, claimed wrong 0.5
+    # (Report 25 spec). Gate factor 4.
+    m27b_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.85, 1.05, 1.35, 1.5):
+            for seed in (34, 35, 36):
+                e = one(kind, seed, s_true, sigma=0.05,
+                        sigma_assumed=0.5,
+                        estimate_sigma="gated4")
+                m27b_by_kind.setdefault(kind, []).append(e)
+    m19_summary("M27b-gated-claimed-wrong", m27b_by_kind)
+    all27b = [v for vals in m27b_by_kind.values() for v in vals]
+    within2_27b = sum(0.025 <= v["sigma_hat"] <= 0.10
+                      for v in all27b)
+    print(f"SWEEP RESULT: M27b-gated-claimed-wrong sigma_hat "
+          f"within2x {within2_27b}/{len(all27b)} "
+          f"hats={sorted(round(v['sigma_hat'], 5) for v in all27b)}")
