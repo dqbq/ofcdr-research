@@ -110,6 +110,18 @@ M19 misfit-gated variants (Report 17 pre-registered spec): gate
     M19b = GP member at max(0.5, s_hat-0.2) if G else M17.
     Adoption judged only on 24 new untouched cases (seeds 7-9,
     s_true in {0.75,0.95,1.15,1.35}); existing 48 sanity only.
+    Result (Report 18, CI 53190121186): BOTH variants passed both
+    classes on fresh2; M19b lower lineart mean (26.511 vs M19a
+    28.753, M17 31.498, M6 29.377; natural 31.830 = M17, gate
+    0/12, 12/12 vs M6) - M19b adopted as Stage 4 base, both
+    classes. Gate hits lineart 9/12, natural 0/12 on fresh2.
+M20 noise robustness (Report 18 pre-registered spec): identical
+    M19b pipeline, sigma_true = sigma_assumed = 0.01 (10x the
+    sigma=0.001 every prior case used; algorithm told true sigma,
+    so this tests noise level, not sigma mis-estimation). 24 new
+    cases seeds 10-12, s_true in {0.8,1.0,1.2,1.4}, both classes.
+    Pass = lineart M19b mean <= 1.10x M6 and < M17 mean, natural
+    M19b mean <= 1.02x M17 and wins vs M6 >= 9/12.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -222,7 +234,7 @@ def m10b_alias_s(y):
     return s_hat, beta_hat
 
 
-def m11_whittle_scale(y, z, gamma_min=0.0):
+def m11_whittle_scale(y, z, gamma_min=0.0, sigma=0.001):
     """Report 9 spec: Whittle/Matérn fit on y, detail-energy scale."""
     n = y.shape[0]  # LR size; HR is 2n
     fy = 2 * ex.math.pi * np.fft.fftfreq(n)
@@ -242,7 +254,7 @@ def m11_whittle_scale(y, z, gamma_min=0.0):
     keep = power >= 0
     keep[0] = False  # DC bin
     w2, power = w2[keep], power[keep]
-    noise = float(n * n) * 0.001**2  # E|FFT(noise)|^2, sigma=0.001
+    noise = float(n * n) * sigma**2  # E|FFT(noise)|^2
 
     def profile_nll(v):
         # minimise sum log(C v + d) + P/(C v + d) over log C (golden section)
@@ -285,14 +297,14 @@ def m11_whittle_scale(y, z, gamma_min=0.0):
     return s_hat, gamma_hat, alpha_hat, e_pred, c_hat
 
 
-def m12_posterior(y, s_hat, gamma_hat, c_hat):
+def m12_posterior(y, s_hat, gamma_hat, c_hat, sigma=0.001):
     """Report 10 spec: exact alias-aware GP/Wiener posterior mean with
     the M11-fitted (s, gamma, C). HR alias indices for LR bin i are
     {i, i+32} per axis; Y = (1/4) sum_k g_k X_k + noise, prior
     E|X_k|^2 = 16 C (1+|w_k|^2)^-gamma, g_k = exp(-s^2 |w_k|^2 / 2).
     X_hat_k = P_k (g_k/4) Y / ((1/16) sum_j g_j^2 P_j + d)."""
     n = y.shape[0]
-    noise = float(n * n) * 0.001**2
+    noise = float(n * n) * sigma**2
     Y = np.fft.fft2(y)
     idx = [np.arange(n), np.arange(n) + n]  # alias HR indices per axis
     X = np.zeros((ex.N, ex.N), dtype=complex)
@@ -308,11 +320,11 @@ def m12_posterior(y, s_hat, gamma_hat, c_hat):
     return np.fft.ifft2(X).real
 
 
-def one(kind, seed, s_true):
+def one(kind, seed, s_true, sigma=0.001):
     ex.rng = np.random.default_rng(seed)
     ex.S_TRUE = s_true
     x = ex.make_truth(kind)
-    y = ex.degrade(x, s_true) + 0.001 * ex.rng.normal(size=(ex.N // 2, ex.N // 2))
+    y = ex.degrade(x, s_true) + sigma * ex.rng.normal(size=(ex.N // 2, ex.N // 2))
     x0 = ex.baseline(y)
     tau = 0.05 * float(np.linalg.norm(y))
     x1 = ex.m1_tvtv(x0, y)
@@ -353,19 +365,19 @@ def one(kind, seed, s_true):
     print(f"  M10b {kind} seed={seed} s_true={s_true}: s_hat={s10b:.2f} "
           f"beta_hat={beta10b:.3f} abs_err={abs(s10b - s_true):.2f} "
           f"within0.2={abs(s10b - s_true) <= 0.2}")
-    s11, gamma11, alpha11, e11, c11 = m11_whittle_scale(y, z7)
+    s11, gamma11, alpha11, e11, c11 = m11_whittle_scale(y, z7, sigma=sigma)
     e["M11"] = float(np.linalg.norm(x0 + alpha11 * z7 - x))
     print(f"  M11 {kind} seed={seed} s_true={s_true}: s_hat={s11:.2f} "
           f"gamma_hat={gamma11:.2f} alpha_hat={alpha11:.3f} "
           f"alpha*_M7={a7:.3f} E_pred={e11:.3f} err_M11={e['M11']:.3f} "
           f"M11<M6={e['M11'] < e['M6']} M11<M7={e['M11'] < e['M7']}")
-    x12 = m12_posterior(y, s11, gamma11, c11)
+    x12 = m12_posterior(y, s11, gamma11, c11, sigma=sigma)
     e["M12"] = float(np.linalg.norm(x12 - x))
     print(f"  M12 {kind} seed={seed} s_true={s_true}: err_M12={e['M12']:.3f} "
           f"err_M6={e['M6']:.3f} err_M7={e['M7']:.3f} "
           f"M12<M6={e['M12'] < e['M6']} M12<M7={e['M12'] < e['M7']}")
-    s13, gamma13, _a13, _e13, c13 = m11_whittle_scale(y, z7, gamma_min=1.0)
-    x13 = m12_posterior(y, s13, gamma13, c13)
+    s13, gamma13, _a13, _e13, c13 = m11_whittle_scale(y, z7, gamma_min=1.0, sigma=sigma)
+    x13 = m12_posterior(y, s13, gamma13, c13, sigma=sigma)
     e["M13"] = float(np.linalg.norm(x13 - x))
     print(f"  M13 {kind} seed={seed} s_true={s_true}: s_hat={s13:.2f} "
           f"gamma_hat={gamma13:.2f} err_M13={e['M13']:.3f} "
@@ -398,16 +410,16 @@ def one(kind, seed, s_true):
         "tv_proj": proj(corr),
         "z5": z5,
         "m13": x13 - x0,
-        "fixed_gp": m12_posterior(y, ex.S0, 2.0, c13) - x0,
-        "oracle_gp": m12_posterior(y, s_true, 1.8, c13) - x0,
+        "fixed_gp": m12_posterior(y, ex.S0, 2.0, c13, sigma=sigma) - x0,
+        "oracle_gp": m12_posterior(y, s_true, 1.8, c13, sigma=sigma) - x0,
     }
     rhos = {k: rho_of(d) for k, d in dirs.items()}
     e["rhos15"] = rhos
     print(f"  M15 {kind} seed={seed} s_true={s_true}: "
           + " ".join(f"{k}={v:.3f}" for k, v in rhos.items()))
     # M16: s-ensemble GP (Report 14 spec)
-    x_fixed = m12_posterior(y, ex.S0, 2.0, c13)
-    x16 = np.mean([m12_posterior(y, float(s), 2.0, c13)
+    x_fixed = m12_posterior(y, ex.S0, 2.0, c13, sigma=sigma)
+    x16 = np.mean([m12_posterior(y, float(s), 2.0, c13, sigma=sigma)
                    for s in np.arange(0.5, 1.51, 0.1)], axis=0)
     e["M16"] = float(np.linalg.norm(x16 - x))
     e["Mfixed"] = float(np.linalg.norm(x_fixed - x))
@@ -418,11 +430,11 @@ def one(kind, seed, s_true):
           f"rho16={e['rho16']:.3f} rho7={rho7:.3f} "
           f"M16<M6={e['M16'] < e['M6']} M16<fixed={e['M16'] < e['Mfixed']}")
     # M17: evidence-weighted s-ensemble GP (Report 15 spec)
-    members = [m12_posterior(y, float(s), 2.0, c13)
+    members = [m12_posterior(y, float(s), 2.0, c13, sigma=sigma)
                for s in np.arange(0.5, 1.51, 0.1)]
     s_grid = np.arange(0.5, 1.51, 0.1)
     n = y.shape[0]
-    noise = float(n * n) * 0.001**2
+    noise = float(n * n) * sigma**2
     idx = [np.arange(n), np.arange(n) + n]
     w2 = np.stack([np.stack([ex.R2[np.ix_(idx[a], idx[b])]
                               for b in range(2)]) for a in range(2)])
@@ -646,3 +658,12 @@ if __name__ == "__main__":
               f"max_w>0.9 in {sum(v['w17_max'] > 0.9 for v in vals)}/{n} "
               f"mean s_bias="
               f"{sum(v['s17_mean'] - v['s_true'] for v in vals) / n:+.3f}")
+
+    # M20: noise robustness, sigma=0.01 (Report 18 spec).
+    m20_by_kind = {}
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.2, 1.4):
+            for seed in (10, 11, 12):
+                e = one(kind, seed, s_true, sigma=0.01)
+                m20_by_kind.setdefault(kind, []).append(e)
+    m19_summary("M20-sigma0.01", m20_by_kind)
