@@ -15,6 +15,10 @@ M8o Oracle-alpha diagnostic (NOT a method): closed-form best scalar
 M9  Joint (s, alpha) family-consistency estimator on z7, no oracle,
     no cap (Report 6 pre-registered spec): grid s, closed-form
     alpha(s) clipped to [0, 20], pick s minimising ||A_s(x0+alpha z7)-y||.
+    REJECTED in Report 7 (7/24 vs M6; s_hat=s0 in 24/24).
+M10 Spectral s_hat diagnostic (Report 7 pre-registered spec): radial
+    power spectrum of y, log P(r) = a - 2 beta log r - s^2 r^2 fit
+    per grid s over r in [0.3, 2.5]; no reconstruction, no oracle.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -70,6 +74,27 @@ def m9_joint(x0, y, z):
     return x0 + alpha_hat * z, s_hat, alpha_hat
 
 
+def m10_spectral_s(y):
+    """Report 7 spec: estimate s_true from y spectrum alone."""
+    n = y.shape[0]
+    fy = 2 * ex.math.pi * np.fft.fftfreq(n)
+    FX, FY = np.meshgrid(fy, fy)
+    r = np.sqrt(FX**2 + FY**2).ravel()
+    power = (np.abs(np.fft.fft2(y))**2).ravel()
+    keep = (r >= 0.3) & (r <= 2.5) & (power > 0)
+    r, logp = r[keep], np.log(power[keep])
+    best = None
+    for s in np.arange(0.40, 1.601, 0.05):
+        # logp + s^2 r^2 = a - 2 beta log r  (linear in a, beta)
+        A = np.column_stack([np.ones_like(r), -2.0 * np.log(r)])
+        coef, *_ = np.linalg.lstsq(A, logp + s * s * r * r, rcond=None)
+        sse = float(((A @ coef - (logp + s * s * r * r))**2).sum())
+        if best is None or sse < best[0]:
+            best = (sse, float(s), float(coef[1]))
+    _, s_hat, beta_hat = best
+    return s_hat, beta_hat
+
+
 def one(kind, seed, s_true):
     ex.rng = np.random.default_rng(seed)
     ex.S_TRUE = s_true
@@ -105,6 +130,11 @@ def one(kind, seed, s_true):
     print(f"  M9 {kind} seed={seed} s_true={s_true}: s_hat={s_hat:.2f} "
           f"alpha_hat={alpha_hat:.3f} alpha*_M7={a7:.3f} err_M9={e['M9']:.3f} "
           f"M9<M6={e['M9'] < e['M6']} M9<M7={e['M9'] < e['M7']}")
+    s10, beta10 = m10_spectral_s(y)
+    e["M10_s_hat"] = s10
+    print(f"  M10 {kind} seed={seed} s_true={s_true}: s_hat={s10:.2f} "
+          f"beta_hat={beta10:.3f} abs_err={abs(s10 - s_true):.2f} "
+          f"within0.2={abs(s10 - s_true) <= 0.2}")
     return e
 
 
@@ -113,6 +143,8 @@ if __name__ == "__main__":
             "M8o6<M6", "M8o7<M6", "M8o7<M8o6", "M9<M6", "M9<M7", "M9<M0")
     wins = dict.fromkeys(keys, 0)
     total = 0
+    m10_within = 0
+    m10_by_strue = {}
     for kind in ("natural", "lineart"):
         for s_true in (0.6, 1.0, 1.2, 1.4):
             for seed in (1, 2, 3):
@@ -129,6 +161,13 @@ if __name__ == "__main__":
                 wins["M9<M6"] += e["M9"] < e["M6"]
                 wins["M9<M7"] += e["M9"] < e["M7"]
                 wins["M9<M0"] += e["M9"] < e["M0"]
+                m10_within += abs(e["M10_s_hat"] - s_true) <= 0.2
+                m10_by_strue.setdefault(s_true, []).append(e["M10_s_hat"])
                 total += 1
     for k in keys:
         print(f"SWEEP RESULT: {k} in {wins[k]}/{total} cases")
+    print(f"SWEEP RESULT: M10 |s_hat-s_true|<=0.2 in {m10_within}/{total} cases")
+    for s_true in sorted(m10_by_strue):
+        vals = m10_by_strue[s_true]
+        print(f"SWEEP RESULT: M10 mean s_hat at s_true={s_true}: "
+              f"{sum(vals) / len(vals):.3f} (n={len(vals)})")
