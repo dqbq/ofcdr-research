@@ -24,6 +24,12 @@ M10 Spectral s_hat diagnostic (Report 7 pre-registered spec): radial
 M10b Alias-aware spectral s_hat (Report 8 pre-registered spec): same
     bins, forward model log P_y(rho) = a + logsumexp over the 4 HR
     alias modes of (-2 beta log|w_k| - s^2 |w_k|^2); grid s, beta.
+    REJECTED in Report 9 (9/24 within 0.2; biased high, s_eff confound).
+M11 Whittle/Matérn scale (Report 9 pre-registered spec): exact alias
+    variance model E|Y|^2 = C sum_k exp(-s^2|w_k|^2)(1+|w_k|^2)^-gamma
+    + noise floor, Whittle NLL over all LR bins (DC excluded), C
+    profiled; predicted detail energy over HR modes |w|>pi/2 sets
+    alpha_hat = E_pred/||z7||, output x0 + alpha_hat z7, no cap.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -136,6 +142,69 @@ def m10b_alias_s(y):
     return s_hat, beta_hat
 
 
+def m11_whittle_scale(y, z):
+    """Report 9 spec: Whittle/Matérn fit on y, detail-energy scale."""
+    n = y.shape[0]  # LR size; HR is 2n
+    fy = 2 * ex.math.pi * np.fft.fftfreq(n)
+    FX, FY = np.meshgrid(fy, fy)
+
+    def axis_alias(v):
+        a = v / 2.0
+        b = a + ex.math.pi
+        b = np.where(b > ex.math.pi, b - 2 * ex.math.pi, b)
+        return a, b
+
+    ax0, ax1 = axis_alias(FX.ravel())
+    ay0, ay1 = axis_alias(FY.ravel())
+    w2 = np.column_stack([ax0**2 + ay0**2, ax0**2 + ay1**2,
+                          ax1**2 + ay0**2, ax1**2 + ay1**2])
+    power = (np.abs(np.fft.fft2(y))**2).ravel()
+    keep = power >= 0
+    keep[0] = False  # DC bin
+    w2, power = w2[keep], power[keep]
+    noise = float(n * n) * 0.001**2  # E|FFT(noise)|^2, sigma=0.001
+
+    def profile_nll(v):
+        # minimise sum log(C v + d) + P/(C v + d) over log C (golden section)
+        lo, hi = -20.0, 20.0
+        gr = (ex.math.sqrt(5.0) - 1.0) / 2.0
+        c1, c2 = hi - gr * (hi - lo), lo + gr * (hi - lo)
+
+        def nll(log_c):
+            var = ex.math.exp(log_c) * v + noise
+            return float((np.log(var) + power / var).sum())
+
+        f1, f2 = nll(c1), nll(c2)
+        for _ in range(60):
+            if f1 < f2:
+                hi, c2, f2 = c2, c1, f1
+                c1 = hi - gr * (hi - lo)
+                f1 = nll(c1)
+            else:
+                lo, c1, f1 = c1, c2, f2
+                c2 = lo + gr * (hi - lo)
+                f2 = nll(c2)
+        log_c = 0.5 * (lo + hi)
+        return nll(log_c), ex.math.exp(log_c)
+
+    best = None
+    for s in np.arange(0.40, 1.601, 0.05):
+        gauss = np.exp(-s * s * w2)
+        for gamma in np.arange(0.0, 3.001, 0.1):
+            v = (gauss * (1.0 + w2) ** (-gamma)).sum(axis=1)
+            nll, c_hat = profile_nll(v)
+            if best is None or nll < best[0]:
+                best = (nll, float(s), float(gamma), c_hat)
+    _, s_hat, gamma_hat, c_hat = best
+    # Detail energy: HR modes |w| > pi/2, C_HR = 16 C (decimation FFT),
+    # spatial norm^2 = sum |X_k|^2 / N^2 with N = 2n.
+    spec = 16.0 * c_hat * (1.0 + ex.R2) ** (-gamma_hat)
+    detail2 = float(spec[np.sqrt(ex.R2) > ex.math.pi / 2].sum()) / (2 * n) ** 2
+    e_pred = ex.math.sqrt(max(detail2, 0.0))
+    alpha_hat = e_pred / max(float(np.linalg.norm(z)), 1e-12)
+    return s_hat, gamma_hat, alpha_hat, e_pred
+
+
 def one(kind, seed, s_true):
     ex.rng = np.random.default_rng(seed)
     ex.S_TRUE = s_true
@@ -181,12 +250,19 @@ def one(kind, seed, s_true):
     print(f"  M10b {kind} seed={seed} s_true={s_true}: s_hat={s10b:.2f} "
           f"beta_hat={beta10b:.3f} abs_err={abs(s10b - s_true):.2f} "
           f"within0.2={abs(s10b - s_true) <= 0.2}")
+    s11, gamma11, alpha11, e11 = m11_whittle_scale(y, z7)
+    e["M11"] = float(np.linalg.norm(x0 + alpha11 * z7 - x))
+    print(f"  M11 {kind} seed={seed} s_true={s_true}: s_hat={s11:.2f} "
+          f"gamma_hat={gamma11:.2f} alpha_hat={alpha11:.3f} "
+          f"alpha*_M7={a7:.3f} E_pred={e11:.3f} err_M11={e['M11']:.3f} "
+          f"M11<M6={e['M11'] < e['M6']} M11<M7={e['M11'] < e['M7']}")
     return e
 
 
 if __name__ == "__main__":
     keys = ("M5<M0", "M5<M6", "M7<M6", "M7<M5", "M6c<M6", "M7<M0",
-            "M8o6<M6", "M8o7<M6", "M8o7<M8o6", "M9<M6", "M9<M7", "M9<M0")
+            "M8o6<M6", "M8o7<M6", "M8o7<M8o6", "M9<M6", "M9<M7", "M9<M0",
+            "M11<M6", "M11<M7", "M11<M0")
     wins = dict.fromkeys(keys, 0)
     total = 0
     m10_within = 0
@@ -209,6 +285,9 @@ if __name__ == "__main__":
                 wins["M9<M6"] += e["M9"] < e["M6"]
                 wins["M9<M7"] += e["M9"] < e["M7"]
                 wins["M9<M0"] += e["M9"] < e["M0"]
+                wins["M11<M6"] += e["M11"] < e["M6"]
+                wins["M11<M7"] += e["M11"] < e["M7"]
+                wins["M11<M0"] += e["M11"] < e["M0"]
                 m10_within += abs(e["M10_s_hat"] - s_true) <= 0.2
                 m10_by_strue.setdefault(s_true, []).append(e["M10_s_hat"])
                 m10b_within += abs(e["M10b_s_hat"] - s_true) <= 0.2
