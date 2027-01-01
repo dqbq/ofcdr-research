@@ -68,7 +68,7 @@ def tv_grad(x):
     return -(np.roll(wx, 1, 1) - wx + np.roll(wy, 1, 0) - wy)
 
 
-def m1_tvtv(x0, y, iters=200, beta=0.5, step=0.05):
+def m1_tvtv(x0, y, iters=300, beta=0.5, step=0.002):
     x = x0.copy()
     for _ in range(iters):
         g = tv_grad(x) + beta * tv_grad(x - x0)
