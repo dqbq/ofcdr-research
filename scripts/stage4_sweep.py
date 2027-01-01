@@ -1,24 +1,19 @@
 #!/usr/bin/env python3
-"""Multi-seed mismatch sweep for M0 vs M5 (no oracle)."""
+"""Multi-seed mismatch sweep: M0 vs M5 vs M6 Wiener vs M6c vs M7.
+
+M6  Wiener/Tikhonov deconvolution (strong classical baseline).
+M6c M6 correction certificate-capped to tau (isolates certificate effect
+    on a strong direction).
+M7  Family-agreement predicted detail (as M5, no oracle) but seeded from
+    the Wiener correction direction instead of the TV correction, then
+    certificate-capped. Tests whether direction source, not the
+    family-agreement rule, is the limiting factor vs Wiener.
+"""
 import numpy as np
 import stage4_experiment as ex
 
 
-def one(kind, seed, s_true):
-    ex.rng = np.random.default_rng(seed)
-    ex.S_TRUE = s_true
-    x = ex.make_truth(kind)
-    y = ex.degrade(x, s_true) + 0.001 * ex.rng.normal(size=(ex.N // 2, ex.N // 2))
-    x0 = ex.baseline(y)
-    tau = 0.05 * float(np.linalg.norm(y))
-    x1 = ex.m1_tvtv(x0, y)
-    corr = x1 - x0
-    z5, e_pred = ex.family_agreement_predicted(x0, y, corr)
-    rho5 = ex.family_response(z5)
-    x5 = x0 + z5 * min(1.0, tau / max(rho5, 1e-12))
-    e0 = float(np.linalg.norm(x0 - x))
-    e5 = float(np.linalg.norm(x5 - x))
-    # Wiener/Tikhonov baseline M6: frequency-domain deconvolution correction
+def wiener(y):
     Y = np.fft.fft2(y)
     fy2 = 2 * ex.math.pi * np.fft.fftfreq(ex.N // 2)
     FX2, FY2 = np.meshgrid(fy2, fy2)
@@ -31,19 +26,54 @@ def one(kind, seed, s_true):
     up[:h, -h:] = Y[:h, -h:] * W[:h, -h:]
     up[-h:, :h] = Y[-h:, :h] * W[-h:, :h]
     up[-h:, -h:] = Y[-h:, -h:] * W[-h:, -h:]
-    x6 = np.fft.ifft2(up * 4).real
-    e6 = float(np.linalg.norm(x6 - x))
-    print(f"  M6 Wiener {e6:.3f} M5beatsM6={e5 < e6}")
-    print(f"{kind} seed={seed} s_true={s_true}: M0 {e0:.3f} M5 {e5:.3f} win={e5 < e0}")
-    return e0, e5
+    return np.fft.ifft2(up * 4).real
+
+
+def capped(x0, z, tau):
+    rho = ex.family_response(z)
+    return x0 + z * min(1.0, tau / max(rho, 1e-12))
+
+
+def one(kind, seed, s_true):
+    ex.rng = np.random.default_rng(seed)
+    ex.S_TRUE = s_true
+    x = ex.make_truth(kind)
+    y = ex.degrade(x, s_true) + 0.001 * ex.rng.normal(size=(ex.N // 2, ex.N // 2))
+    x0 = ex.baseline(y)
+    tau = 0.05 * float(np.linalg.norm(y))
+    x1 = ex.m1_tvtv(x0, y)
+    corr = x1 - x0
+    z5, e_pred = ex.family_agreement_predicted(x0, y, corr)
+    x5 = capped(x0, z5, tau)
+    x6 = wiener(y)
+    x6c = capped(x0, x6 - x0, tau)
+    z7, _ = ex.family_agreement_predicted(x0, y, x6 - x0)
+    x7 = capped(x0, z7, tau)
+    e = {k: float(np.linalg.norm(v - x))
+         for k, v in (("M0", x0), ("M5", x5), ("M6", x6),
+                      ("M6c", x6c), ("M7", x7))}
+    print(f"{kind} seed={seed} s_true={s_true}: "
+          + " ".join(f"{k} {v:.3f}" for k, v in e.items())
+          + f" | M5<M0={e['M5'] < e['M0']} M5<M6={e['M5'] < e['M6']}"
+          + f" M7<M6={e['M7'] < e['M6']} M7<M5={e['M7'] < e['M5']}"
+          + f" M6c<M6={e['M6c'] < e['M6']}")
+    return e
 
 
 if __name__ == "__main__":
-    wins = total = 0
+    keys = ("M5<M0", "M5<M6", "M7<M6", "M7<M5", "M6c<M6", "M7<M0")
+    wins = dict.fromkeys(keys, 0)
+    total = 0
     for kind in ("natural", "lineart"):
         for s_true in (0.6, 1.0, 1.2, 1.4):
             for seed in (1, 2, 3):
-                e0, e5 = one(kind, seed, s_true)
-                wins += e5 < e0
+                e = one(kind, seed, s_true)
+                wins["M5<M0"] += e["M5"] < e["M0"]
+                wins["M5<M6"] += e["M5"] < e["M6"]
+                wins["M7<M6"] += e["M7"] < e["M6"]
+                wins["M7<M5"] += e["M7"] < e["M5"]
+                wins["M6c<M6"] += e["M6c"] < e["M6"]
+                wins["M7<M0"] += e["M7"] < e["M0"]
                 total += 1
-    print(f"SWEEP RESULT: M5 beats M0 in {wins}/{total} cases")
+    for k in keys:
+        print(f"SWEEP RESULT: {k} in {wins[k]}/{total} cases")
