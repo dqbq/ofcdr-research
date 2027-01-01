@@ -33,3 +33,5 @@ jobs:
             stage3-vectorized.txt
       - name: Stage 4 measurable-advantage experiment
         run: python scripts/stage4_experiment.py | tee stage4.txt
+      - name: Stage 4 multi-seed mismatch sweep
+        run: cd scripts && python stage4_sweep.py | tee ../stage4-sweep.txt
