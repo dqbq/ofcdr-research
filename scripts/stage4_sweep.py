@@ -34,6 +34,15 @@ M11 Whittle/Matérn scale (Report 9 pre-registered spec): exact alias
 M12 Exact alias-aware GP/Wiener posterior mean (Report 10 spec) with
     M11-fitted (s, gamma, C): per-mode shrinkage instead of energy
     matching along z7. Classical empirical Bayes, not a novelty claim.
+    Result (Report 11): 13/24 vs M6, 15/24 vs M7; natural 12/12,
+    lineart 1/12 with gamma_hat<=0.8 in 9/12 (flat-prior gain
+    explosion). Neither rejection nor continuation bar met.
+M13 M12 with gamma floor (Report 11 pre-registered spec): Whittle
+    refit constrained to gamma in [1.0, 3.0] (1/f^2 image-spectrum
+    regularity prior), then the same exact posterior mean. Tests
+    whether the lineart catastrophe is the unconstrained flat
+    spectrum, without touching the natural-class fit (gamma_hat
+    was 1.4-2.6 there, above the floor).
 """
 import numpy as np
 import stage4_experiment as ex
@@ -146,7 +155,7 @@ def m10b_alias_s(y):
     return s_hat, beta_hat
 
 
-def m11_whittle_scale(y, z):
+def m11_whittle_scale(y, z, gamma_min=0.0):
     """Report 9 spec: Whittle/Matérn fit on y, detail-energy scale."""
     n = y.shape[0]  # LR size; HR is 2n
     fy = 2 * ex.math.pi * np.fft.fftfreq(n)
@@ -194,7 +203,7 @@ def m11_whittle_scale(y, z):
     best = None
     for s in np.arange(0.40, 1.601, 0.05):
         gauss = np.exp(-s * s * w2)
-        for gamma in np.arange(0.0, 3.001, 0.1):
+        for gamma in np.arange(gamma_min, 3.001, 0.1):
             v = (gauss * (1.0 + w2) ** (-gamma)).sum(axis=1)
             nll, c_hat = profile_nll(v)
             if best is None or nll < best[0]:
@@ -288,6 +297,13 @@ def one(kind, seed, s_true):
     print(f"  M12 {kind} seed={seed} s_true={s_true}: err_M12={e['M12']:.3f} "
           f"err_M6={e['M6']:.3f} err_M7={e['M7']:.3f} "
           f"M12<M6={e['M12'] < e['M6']} M12<M7={e['M12'] < e['M7']}")
+    s13, gamma13, _a13, _e13, c13 = m11_whittle_scale(y, z7, gamma_min=1.0)
+    x13 = m12_posterior(y, s13, gamma13, c13)
+    e["M13"] = float(np.linalg.norm(x13 - x))
+    print(f"  M13 {kind} seed={seed} s_true={s_true}: s_hat={s13:.2f} "
+          f"gamma_hat={gamma13:.2f} err_M13={e['M13']:.3f} "
+          f"err_M6={e['M6']:.3f} err_M7={e['M7']:.3f} "
+          f"M13<M6={e['M13'] < e['M6']} M13<M7={e['M13'] < e['M7']}")
     return e
 
 
@@ -295,7 +311,8 @@ if __name__ == "__main__":
     keys = ("M5<M0", "M5<M6", "M7<M6", "M7<M5", "M6c<M6", "M7<M0",
             "M8o6<M6", "M8o7<M6", "M8o7<M8o6", "M9<M6", "M9<M7", "M9<M0",
             "M11<M6", "M11<M7", "M11<M0",
-            "M12<M6", "M12<M7", "M12<M0")
+            "M12<M6", "M12<M7", "M12<M0",
+            "M13<M6", "M13<M7", "M13<M0")
     wins = dict.fromkeys(keys, 0)
     total = 0
     m10_within = 0
@@ -324,6 +341,9 @@ if __name__ == "__main__":
                 wins["M12<M6"] += e["M12"] < e["M6"]
                 wins["M12<M7"] += e["M12"] < e["M7"]
                 wins["M12<M0"] += e["M12"] < e["M0"]
+                wins["M13<M6"] += e["M13"] < e["M6"]
+                wins["M13<M7"] += e["M13"] < e["M7"]
+                wins["M13<M0"] += e["M13"] < e["M0"]
                 m10_within += abs(e["M10_s_hat"] - s_true) <= 0.2
                 m10_by_strue.setdefault(s_true, []).append(e["M10_s_hat"])
                 m10b_within += abs(e["M10b_s_hat"] - s_true) <= 0.2
