@@ -2011,3 +2011,155 @@ if __name__ == "__main__":
                   f"{mean37[arm] / mean37['err_oracle']:.3f} "
                   f"wins_or_ties_vs_best_global={wt37}/{n37c} "
                   f"centre_within_4x={centre_ok37}/{n37c}")
+
+    # M38: per-mode likelihood centre (Report 36 spec).
+    # p_i = |Y_i|^2, Var = a*q_i + d_c, Whittle NLL
+    # sum log(a*q_i + d_c) + p_i/(a*q_i + d_c), DC
+    # excluded. d_c on a fixed log grid relative to
+    # median q (1e-6..1e2, 0.1 dex, then 0.01 dex
+    # refinement), a profiled by golden section on
+    # log10 a in [-2, 2]. Arm a all modes; arm b
+    # lowest-half q modes (same mode set as low-5
+    # decile bins, no binning). Hedge r=4 as M35-M37.
+    # Fresh seeds 70-72.
+    m38_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (70, 71, 72):
+                base38 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y38, c38 = base38["_y"], base38["_c13"]
+                x_true38 = base38["_x_true"]
+                n38 = y38.shape[0]
+                idx38 = [np.arange(n38), np.arange(n38) + n38]
+                w2_38 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx38[a], idx38[b])]
+                     for b in range(2)]) for a in range(2)])
+                g38 = np.exp(-0.5 * s_true * s_true * w2_38)
+                P38 = 16.0 * c38 * (1.0 + w2_38) ** (-2.0)
+                q38 = c38 * (g38 * g38
+                             * (1.0 + w2_38) ** (-2.0)).sum(
+                                 axis=(0, 1))
+                Y38 = np.fft.fft2(y38)
+                sig38 = (g38 * g38 * P38).sum(axis=(0, 1)) / 16.0
+                d_true38 = float(n38 * n38) * 0.05 ** 2
+                qf38 = q38.ravel()
+                pf38 = (np.abs(Y38) ** 2).ravel()
+                order38 = np.argsort(qf38)
+                mask_a38 = np.ones(qf38.size, dtype=bool)
+                mask_a38[0] = False
+                mask_b38 = np.zeros(qf38.size, dtype=bool)
+                mask_b38[order38[:qf38.size // 2]] = True
+                mask_b38[0] = False
+
+                def centre38(mask):
+                    qm = qf38[mask]
+                    pm = pf38[mask]
+                    pos = qm[qm > 0]
+                    q_ref = float(np.median(pos)) \
+                        if pos.size else 1.0
+
+                    def profile_a(d_c):
+                        lo, hi = -2.0, 2.0
+                        gr = (ex.math.sqrt(5.0) - 1.0) / 2.0
+
+                        def nll(log_a):
+                            v = (10.0 ** log_a) * qm + d_c
+                            return float((np.log(v)
+                                          + pm / v).sum())
+
+                        c1 = hi - gr * (hi - lo)
+                        c2 = lo + gr * (hi - lo)
+                        f1, f2 = nll(c1), nll(c2)
+                        for _ in range(30):
+                            if f1 < f2:
+                                hi, c2, f2 = c2, c1, f1
+                                c1 = hi - gr * (hi - lo)
+                                f1 = nll(c1)
+                            else:
+                                lo, c1, f1 = c1, c2, f2
+                                c2 = lo + gr * (hi - lo)
+                                f2 = nll(c2)
+                        log_a = 0.5 * (lo + hi)
+                        return nll(log_a), 10.0 ** log_a
+
+                    best = None
+                    for expo in np.arange(-6.0, 2.0001, 0.1):
+                        d_c = q_ref * 10.0 ** float(expo)
+                        val, a_hat = profile_a(d_c)
+                        if best is None or val < best[0]:
+                            best = (val, d_c, a_hat,
+                                    float(expo))
+                    for off in np.arange(-0.09, 0.0901, 0.01):
+                        expo = best[3] + float(off)
+                        d_c = q_ref * 10.0 ** expo
+                        val, a_hat = profile_a(d_c)
+                        if val < best[0]:
+                            best = (val, d_c, a_hat, expo)
+                    return max(best[1], 1e-12), best[2]
+
+                def hedge38(mask):
+                    d_c, a_hat = centre38(mask)
+                    d_hat = np.where(q38 > d_c, d_c / 4.0,
+                                     4.0 * d_c)
+                    denom = sig38 + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx38[a], idx38[b])] = (
+                                P38[a, b] * (0.25 * g38[a, b])
+                                / denom * Y38)
+                    x = np.fft.ifft2(X).real
+                    return (float(np.linalg.norm(x - x_true38)),
+                            d_c / d_true38, a_hat)
+
+                err_a38, ratio_a38, a_a38 = hedge38(mask_a38)
+                err_b38, ratio_b38, a_b38 = hedge38(mask_b38)
+                errs38 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg38 = m12_posterior(y38, s_true, 2.0, c38,
+                                         sigma=sg)
+                    errs38[sg] = float(np.linalg.norm(
+                        xg38 - x_true38))
+                row38 = {"kind": kind,
+                         "err_a": err_a38,
+                         "err_b": err_b38,
+                         "ratio_a": ratio_a38,
+                         "ratio_b": ratio_b38,
+                         "err_under": errs38[0.005],
+                         "err_oracle": errs38[0.05],
+                         "err_over": errs38[0.5]}
+                m38_rows.append(row38)
+                print(f"  M38 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      f"err_a_allmodes={err_a38:.3f} "
+                      f"centre_ratio_a={ratio_a38:.3f} "
+                      f"a_hat_a={a_a38:.3f} "
+                      f"err_b_lowhalf={err_b38:.3f} "
+                      f"centre_ratio_b={ratio_b38:.3f} "
+                      f"a_hat_b={a_b38:.3f} "
+                      f"err_under={errs38[0.005]:.3f} "
+                      f"err_over={errs38[0.5]:.3f} "
+                      f"err_oracle={errs38[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows38 = [r for r in m38_rows if r["kind"] == kind]
+        n38c = len(rows38)
+        for arm, rkey in (("err_a", "ratio_a"),
+                          ("err_b", "ratio_b")):
+            mean38 = {k: sum(r[k] for r in rows38) / n38c
+                      for k in (arm, "err_under",
+                                "err_oracle", "err_over")}
+            wt38 = sum(r[arm] <= min(r["err_under"],
+                                     r["err_over"]) + 1e-9
+                       for r in rows38)
+            centre_ok38 = sum(0.25 <= r[rkey] <= 4.0
+                              for r in rows38)
+            print(f"SWEEP RESULT: M38-permode {kind} {arm} "
+                  f"mean {arm}={mean38[arm]:.3f} "
+                  f"err_under={mean38['err_under']:.3f} "
+                  f"err_over={mean38['err_over']:.3f} "
+                  f"err_oracle={mean38['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean38[arm] / mean38['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global={wt38}/{n38c} "
+                  f"centre_within_4x={centre_ok38}/{n38c}")
