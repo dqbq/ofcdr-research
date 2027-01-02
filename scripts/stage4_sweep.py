@@ -2635,3 +2635,167 @@ if __name__ == "__main__":
                   f"wins_or_ties_vs_best_global="
                   f"{wt41}/{n41c} "
                   f"centre_within_4x={centre_ok41}/{n41c}")
+
+    # M42: trimmed Whittle (Report 40 spec). M41 showed s
+    # estimation binds on lineart even at true gamma, with
+    # s_hat systematically over-estimated. Hypothesis: a few
+    # very large periodogram ordinates (sparse strong edges)
+    # drive the Gaussian Whittle fit to excess blur. Arms:
+    # A gamma=2 fixed, drop top 2% ordinates; B gamma=2
+    # fixed, drop top 5%; C joint (s,gamma), drop top 2%.
+    # Fresh seeds 82-84, same bars.
+    m42_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (82, 83, 84):
+                base42 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y42, c42 = base42["_y"], base42["_c13"]
+                x_true42 = base42["_x_true"]
+                n42 = y42.shape[0]
+                idx42 = [np.arange(n42), np.arange(n42) + n42]
+                w2_42 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx42[a], idx42[b])]
+                     for b in range(2)]) for a in range(2)])
+                Y42 = np.fft.fft2(y42)
+                pf42 = (np.abs(Y42) ** 2).ravel()
+                mask42 = np.ones(pf42.size, dtype=bool)
+                mask42[0] = False
+                pm42 = pf42[mask42]
+                sig_grid42 = 10.0 ** (-3.0 + 0.25
+                                      * np.arange(13))
+                noise42 = (float(n42 * n42)
+                           * sig_grid42 ** 2)[:, None]
+                d_mad42 = float(n42 * n42) \
+                    * m28_mad_sigma_hat(y42) ** 2
+                d_true42 = float(n42 * n42) * 0.05 ** 2
+
+                def fit42(s_cands, gam_cands, trim):
+                    thr42 = np.quantile(pf42[1:], 1.0 - trim)
+                    tmask42 = pf42 <= thr42
+                    tmask42[0] = False
+                    pm42t = pf42[tmask42]
+                    best = None
+                    for s_cand in s_cands:
+                        gauss = np.exp(-float(s_cand) ** 2
+                                       * w2_42)
+                        for gam_cand in gam_cands:
+                            v = (gauss * (1.0 + w2_42)
+                                 ** (-float(gam_cand))
+                                 ).sum(axis=(0, 1)).ravel()
+                            v = v[tmask42]
+
+                            def nll(log_c, v=v):
+                                var = (np.exp(log_c)[:, None]
+                                       * v[None, :]
+                                       + noise42)
+                                return (np.log(var)
+                                        + pm42t[None, :] / var
+                                        ).sum(axis=1)
+
+                            gr = (ex.math.sqrt(5.0) - 1.0) / 2.0
+                            lo = np.full(13, -20.0)
+                            hi = np.full(13, 20.0)
+                            for _ in range(40):
+                                c1 = hi - gr * (hi - lo)
+                                c2 = lo + gr * (hi - lo)
+                                left = nll(c1) < nll(c2)
+                                hi = np.where(left, c2, hi)
+                                lo = np.where(left, lo, c1)
+                            log_c = 0.5 * (lo + hi)
+                            nlls = nll(log_c)
+                            k = int(np.argmin(nlls))
+                            if best is None \
+                                    or nlls[k] < best[0]:
+                                best = (float(nlls[k]),
+                                        float(s_cand),
+                                        float(gam_cand),
+                                        float(np.exp(
+                                            log_c[k])),
+                                        float(sig_grid42[k]),
+                                        k)
+                    return best
+
+                def err42(fit):
+                    _, s_h, gam_h, c_h, sig_h, k_h = fit
+                    d_spec = float(n42 * n42) * sig_h ** 2
+                    d_c = d_mad42 if k_h == 0 else d_spec
+                    g = np.exp(-0.5 * s_h ** 2 * w2_42)
+                    P = 16.0 * c_h * (1.0 + w2_42) ** (-gam_h)
+                    q = c_h * (np.exp(-s_h ** 2 * w2_42)
+                               * (1.0 + w2_42)
+                               ** (-gam_h)).sum(axis=(0, 1))
+                    d_hat = np.where(q > d_c, d_c / 4.0,
+                                     4.0 * d_c)
+                    denom = q + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx42[a], idx42[b])] = (
+                                P[a, b] * (0.25 * g[a, b])
+                                / denom * Y42)
+                    x = np.fft.ifft2(X).real
+                    return (float(np.linalg.norm(
+                        x - x_true42)), d_c / d_true42)
+
+                s_grid42 = np.arange(0.40, 1.601, 0.1)
+                gam_grid42 = np.arange(1.0, 3.001, 0.25)
+                fits42 = {
+                    "A_gamfixed_trim2": fit42(s_grid42, [2.0], 0.02),
+                    "B_gamfixed_trim5": fit42(s_grid42, [2.0], 0.05),
+                    "C_joint_trim2": fit42(s_grid42, gam_grid42, 0.02),
+                }
+                errs42 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg42 = m12_posterior(y42, s_true, 2.0,
+                                         c42, sigma=sg)
+                    errs42[sg] = float(np.linalg.norm(
+                        xg42 - x_true42))
+                row42 = {"kind": kind,
+                         "err_under": errs42[0.005],
+                         "err_oracle": errs42[0.05],
+                         "err_over": errs42[0.5]}
+                log42 = []
+                for arm42, fit in fits42.items():
+                    e42, r42 = err42(fit)
+                    row42[arm42] = e42
+                    row42[arm42 + "_ratio"] = r42
+                    log42.append(
+                        f"{arm42}: s_hat={fit[1]:.2f} "
+                        f"gamma_hat={fit[2]:.2f} "
+                        f"sigma_hat={fit[4]:.5f} k={fit[5]} "
+                        f"err={e42:.3f} "
+                        f"centre_ratio={r42:.3f}")
+                m42_rows.append(row42)
+                print(f"  M42 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      + " | ".join(log42)
+                      + f" err_under={errs42[0.005]:.3f} "
+                      f"err_over={errs42[0.5]:.3f} "
+                      f"err_oracle={errs42[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows42 = [r for r in m42_rows if r["kind"] == kind]
+        n42c = len(rows42)
+        for arm42 in ("A_gamfixed_trim2",
+                      "B_gamfixed_trim5",
+                      "C_joint_trim2"):
+            mean42 = {k: sum(r[k] for r in rows42) / n42c
+                      for k in (arm42, "err_under",
+                                "err_oracle", "err_over")}
+            wt42 = sum(r[arm42] <= min(r["err_under"],
+                                       r["err_over"]) + 1e-9
+                       for r in rows42)
+            centre_ok42 = sum(
+                0.25 <= r[arm42 + "_ratio"] <= 4.0
+                for r in rows42)
+            print(f"SWEEP RESULT: M42-trimmed {kind} "
+                  f"{arm42} mean {arm42}="
+                  f"{mean42[arm42]:.3f} "
+                  f"err_under={mean42['err_under']:.3f} "
+                  f"err_over={mean42['err_over']:.3f} "
+                  f"err_oracle={mean42['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean42[arm42] / mean42['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global="
+                  f"{wt42}/{n42c} "
+                  f"centre_within_4x={centre_ok42}/{n42c}")
