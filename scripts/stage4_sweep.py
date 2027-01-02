@@ -2313,3 +2313,167 @@ if __name__ == "__main__":
                   f"{mean39[arm] / mean39['err_oracle']:.3f} "
                   f"wins_or_ties_vs_best_global={wt39}/{n39c} "
                   f"centre_within_4x={centre_ok39}/{n39c}")
+
+    # M40: realistic joint estimation (Report 38 spec).
+    # Joint Whittle over (s, gamma, sigma) from y alone:
+    # s 0.4..1.6 step 0.1, gamma 1.0..3.0 step 0.25,
+    # sigma 10^(-3+0.25k) k=0..12, C profiled by golden
+    # section per (s, gamma, sigma) as M11/M25 (vectorised
+    # over the sigma grid). Reconstruction at the fitted
+    # (s_hat, gamma_hat, c_hat) with r=4 hedge around the
+    # selected centre. Arm a: MAD centre iff sigma_hat at
+    # the lower grid boundary (k=0). Arm b: MAD centre iff
+    # sigma_hat < 0.02. Competitors: oracle-parameter
+    # under/over/oracle as M33-M39. Fresh seeds 76-78.
+    m40_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (76, 77, 78):
+                base40 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y40, c40 = base40["_y"], base40["_c13"]
+                x_true40 = base40["_x_true"]
+                n40 = y40.shape[0]
+                idx40 = [np.arange(n40), np.arange(n40) + n40]
+                w2_40 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx40[a], idx40[b])]
+                     for b in range(2)]) for a in range(2)])
+                Y40 = np.fft.fft2(y40)
+                pf40 = (np.abs(Y40) ** 2).ravel()
+                mask40 = np.ones(pf40.size, dtype=bool)
+                mask40[0] = False
+                pm40 = pf40[mask40]
+                sig_grid40 = 10.0 ** (-3.0 + 0.25
+                                      * np.arange(13))
+                noise40 = (float(n40 * n40)
+                           * sig_grid40 ** 2)[:, None]
+                best40 = None
+                for s_cand in np.arange(0.40, 1.601, 0.1):
+                    gauss40 = np.exp(-float(s_cand) ** 2
+                                     * w2_40)
+                    for gam_cand in np.arange(1.0, 3.001,
+                                              0.25):
+                        v40 = (gauss40
+                               * (1.0 + w2_40)
+                               ** (-float(gam_cand))
+                               ).sum(axis=(0, 1)).ravel()
+                        v40 = v40[mask40]
+
+                        def nll40(log_c, v=v40):
+                            var = (np.exp(log_c)[:, None]
+                                   * v[None, :] + noise40)
+                            return (np.log(var)
+                                    + pm40[None, :] / var
+                                    ).sum(axis=1)
+
+                        gr40 = (ex.math.sqrt(5.0) - 1.0) / 2.0
+                        lo40 = np.full(13, -20.0)
+                        hi40 = np.full(13, 20.0)
+                        for _ in range(40):
+                            c1_40 = hi40 - gr40 * (hi40 - lo40)
+                            c2_40 = lo40 + gr40 * (hi40 - lo40)
+                            left40 = nll40(c1_40) < nll40(c2_40)
+                            hi40 = np.where(left40, c2_40,
+                                            hi40)
+                            lo40 = np.where(left40, lo40,
+                                            c1_40)
+                        log_c40 = 0.5 * (lo40 + hi40)
+                        nlls40 = nll40(log_c40)
+                        k40 = int(np.argmin(nlls40))
+                        if best40 is None \
+                                or nlls40[k40] < best40[0]:
+                            best40 = (float(nlls40[k40]),
+                                      float(s_cand),
+                                      float(gam_cand),
+                                      float(np.exp(
+                                          log_c40[k40])),
+                                      float(sig_grid40[k40]),
+                                      k40)
+                _, s_hat40, gam_hat40, c_hat40, \
+                    sigma_hat40, k_hat40 = best40
+                d_spec40 = float(n40 * n40) * sigma_hat40 ** 2
+                mad40 = m28_mad_sigma_hat(y40)
+                d_mad40 = float(n40 * n40) * mad40 ** 2
+                sel_a40 = k_hat40 == 0
+                sel_b40 = sigma_hat40 < 0.02
+                d_true40 = float(n40 * n40) * 0.05 ** 2
+                g40 = np.exp(-0.5 * s_hat40 ** 2 * w2_40)
+                P40 = 16.0 * c_hat40 * (1.0 + w2_40) \
+                    ** (-gam_hat40)
+                q40 = c_hat40 * (np.exp(-s_hat40 ** 2
+                                        * w2_40)
+                                 * (1.0 + w2_40)
+                                 ** (-gam_hat40)).sum(
+                                     axis=(0, 1))
+
+                def hedge40(d_c):
+                    d_hat = np.where(q40 > d_c, d_c / 4.0,
+                                     4.0 * d_c)
+                    denom = q40 + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx40[a], idx40[b])] = (
+                                P40[a, b] * (0.25 * g40[a, b])
+                                / denom * Y40)
+                    x = np.fft.ifft2(X).real
+                    return float(np.linalg.norm(x - x_true40))
+
+                d_a40 = d_mad40 if sel_a40 else d_spec40
+                d_b40 = d_mad40 if sel_b40 else d_spec40
+                err_a40 = hedge40(d_a40)
+                err_b40 = hedge40(d_b40)
+                errs40 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg40 = m12_posterior(y40, s_true, 2.0,
+                                         c40, sigma=sg)
+                    errs40[sg] = float(np.linalg.norm(
+                        xg40 - x_true40))
+                m40_rows.append(
+                    {"kind": kind, "err_a": err_a40,
+                     "err_b": err_b40,
+                     "ratio_a": d_a40 / d_true40,
+                     "ratio_b": d_b40 / d_true40,
+                     "err_under": errs40[0.005],
+                     "err_oracle": errs40[0.05],
+                     "err_over": errs40[0.5]})
+                print(f"  M40 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      f"s_hat={s_hat40:.2f} "
+                      f"gamma_hat={gam_hat40:.2f} "
+                      f"sigma_hat={sigma_hat40:.5f} "
+                      f"k={k_hat40} "
+                      f"err_a_boundary={err_a40:.3f} "
+                      f"centre_ratio_a={d_a40 / d_true40:.3f} "
+                      f"sel_a={sel_a40} "
+                      f"err_b_lowsigma={err_b40:.3f} "
+                      f"centre_ratio_b={d_b40 / d_true40:.3f} "
+                      f"sel_b={sel_b40} "
+                      f"spec_ratio={d_spec40 / d_true40:.3f} "
+                      f"mad_ratio={d_mad40 / d_true40:.3f} "
+                      f"err_under={errs40[0.005]:.3f} "
+                      f"err_over={errs40[0.5]:.3f} "
+                      f"err_oracle={errs40[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows40 = [r for r in m40_rows if r["kind"] == kind]
+        n40c = len(rows40)
+        for arm, rkey in (("err_a", "ratio_a"),
+                          ("err_b", "ratio_b")):
+            mean40 = {k: sum(r[k] for r in rows40) / n40c
+                      for k in (arm, "err_under",
+                                "err_oracle", "err_over")}
+            wt40 = sum(r[arm] <= min(r["err_under"],
+                                     r["err_over"]) + 1e-9
+                       for r in rows40)
+            centre_ok40 = sum(0.25 <= r[rkey] <= 4.0
+                              for r in rows40)
+            print(f"SWEEP RESULT: M40-realistic {kind} "
+                  f"{arm} mean {arm}={mean40[arm]:.3f} "
+                  f"err_under={mean40['err_under']:.3f} "
+                  f"err_over={mean40['err_over']:.3f} "
+                  f"err_oracle={mean40['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean40[arm] / mean40['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global="
+                  f"{wt40}/{n40c} "
+                  f"centre_within_4x={centre_ok40}/{n40c}")
