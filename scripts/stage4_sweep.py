@@ -2799,3 +2799,175 @@ if __name__ == "__main__":
                   f"wins_or_ties_vs_best_global="
                   f"{wt42}/{n42c} "
                   f"centre_within_4x={centre_ok42}/{n42c}")
+
+    # M43: joint trim5 + winsorised Whittle (Report 41 spec). M42-B
+    # (gamma fixed, trim5) passed lineart; M42-C (joint, trim2)
+    # failed. Untested: joint at trim5, and winsorising (cap
+    # ordinates at quantile, keep count) vs dropping. Arms:
+    # A joint trim5; B joint winsor5; C gamma=2 winsor5.
+    # Fresh seeds 85-87, same bars.
+    m43_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (85, 86, 87):
+                base43 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y43, c43 = base43["_y"], base43["_c13"]
+                x_true43 = base43["_x_true"]
+                n43 = y43.shape[0]
+                idx43 = [np.arange(n43), np.arange(n43) + n43]
+                w2_43 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx43[a], idx43[b])]
+                     for b in range(2)]) for a in range(2)])
+                Y43 = np.fft.fft2(y43)
+                pf43 = (np.abs(Y43) ** 2).ravel()
+                mask43 = np.ones(pf43.size, dtype=bool)
+                mask43[0] = False
+                pm43 = pf43[mask43]
+                sig_grid43 = 10.0 ** (-3.0 + 0.25
+                                      * np.arange(13))
+                noise43 = (float(n43 * n43)
+                           * sig_grid43 ** 2)[:, None]
+                d_mad43 = float(n43 * n43) \
+                    * m28_mad_sigma_hat(y43) ** 2
+                d_true43 = float(n43 * n43) * 0.05 ** 2
+
+                def fit43(s_cands, gam_cands, trim, mode):
+                    thr43 = np.quantile(pf43[1:], 1.0 - trim)
+                    if mode == "winsor":
+                        tmask43 = np.ones(pf43.size,
+                                          dtype=bool)
+                        tmask43[0] = False
+                        pm43t = np.minimum(
+                            pf43, thr43)[tmask43]
+                    else:
+                        tmask43 = pf43 <= thr43
+                        tmask43[0] = False
+                        pm43t = pf43[tmask43]
+                    best = None
+                    for s_cand in s_cands:
+                        gauss = np.exp(-float(s_cand) ** 2
+                                       * w2_43)
+                        for gam_cand in gam_cands:
+                            v = (gauss * (1.0 + w2_43)
+                                 ** (-float(gam_cand))
+                                 ).sum(axis=(0, 1)).ravel()
+                            v = v[tmask43]
+
+                            def nll(log_c, v=v):
+                                var = (np.exp(log_c)[:, None]
+                                       * v[None, :]
+                                       + noise43)
+                                return (np.log(var)
+                                        + pm43t[None, :] / var
+                                        ).sum(axis=1)
+
+                            gr = (ex.math.sqrt(5.0) - 1.0) / 2.0
+                            lo = np.full(13, -20.0)
+                            hi = np.full(13, 20.0)
+                            for _ in range(40):
+                                c1 = hi - gr * (hi - lo)
+                                c2 = lo + gr * (hi - lo)
+                                left = nll(c1) < nll(c2)
+                                hi = np.where(left, c2, hi)
+                                lo = np.where(left, lo, c1)
+                            log_c = 0.5 * (lo + hi)
+                            nlls = nll(log_c)
+                            k = int(np.argmin(nlls))
+                            if best is None \
+                                    or nlls[k] < best[0]:
+                                best = (float(nlls[k]),
+                                        float(s_cand),
+                                        float(gam_cand),
+                                        float(np.exp(
+                                            log_c[k])),
+                                        float(sig_grid43[k]),
+                                        k)
+                    return best
+
+                def err43(fit):
+                    _, s_h, gam_h, c_h, sig_h, k_h = fit
+                    d_spec = float(n43 * n43) * sig_h ** 2
+                    d_c = d_mad43 if k_h == 0 else d_spec
+                    g = np.exp(-0.5 * s_h ** 2 * w2_43)
+                    P = 16.0 * c_h * (1.0 + w2_43) ** (-gam_h)
+                    q = c_h * (np.exp(-s_h ** 2 * w2_43)
+                               * (1.0 + w2_43)
+                               ** (-gam_h)).sum(axis=(0, 1))
+                    d_hat = np.where(q > d_c, d_c / 4.0,
+                                     4.0 * d_c)
+                    denom = q + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx43[a], idx43[b])] = (
+                                P[a, b] * (0.25 * g[a, b])
+                                / denom * Y43)
+                    x = np.fft.ifft2(X).real
+                    return (float(np.linalg.norm(
+                        x - x_true43)), d_c / d_true43)
+
+                s_grid43 = np.arange(0.40, 1.601, 0.1)
+                gam_grid43 = np.arange(1.0, 3.001, 0.25)
+                fits43 = {
+                    "A_joint_trim5": fit43(
+                        s_grid43, gam_grid43, 0.05, "trim"),
+                    "B_joint_winsor5": fit43(
+                        s_grid43, gam_grid43, 0.05, "winsor"),
+                    "C_gamfixed_winsor5": fit43(
+                        s_grid43, [2.0], 0.05, "winsor"),
+                }
+                errs43 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg43 = m12_posterior(y43, s_true, 2.0,
+                                         c43, sigma=sg)
+                    errs43[sg] = float(np.linalg.norm(
+                        xg43 - x_true43))
+                row43 = {"kind": kind,
+                         "err_under": errs43[0.005],
+                         "err_oracle": errs43[0.05],
+                         "err_over": errs43[0.5]}
+                log43 = []
+                for arm43, fit in fits43.items():
+                    e43, r43 = err43(fit)
+                    row43[arm43] = e43
+                    row43[arm43 + "_ratio"] = r43
+                    log43.append(
+                        f"{arm43}: s_hat={fit[1]:.2f} "
+                        f"gamma_hat={fit[2]:.2f} "
+                        f"sigma_hat={fit[4]:.5f} k={fit[5]} "
+                        f"err={e43:.3f} "
+                        f"centre_ratio={r43:.3f}")
+                m43_rows.append(row43)
+                print(f"  M43 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      + " | ".join(log43)
+                      + f" err_under={errs43[0.005]:.3f} "
+                      f"err_over={errs43[0.5]:.3f} "
+                      f"err_oracle={errs43[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows43 = [r for r in m43_rows if r["kind"] == kind]
+        n43c = len(rows43)
+        for arm43 in ("A_joint_trim5",
+                      "B_joint_winsor5",
+                      "C_gamfixed_winsor5"):
+            mean43 = {k: sum(r[k] for r in rows43) / n43c
+                      for k in (arm43, "err_under",
+                                "err_oracle", "err_over")}
+            wt43 = sum(r[arm43] <= min(r["err_under"],
+                                       r["err_over"]) + 1e-9
+                       for r in rows43)
+            centre_ok43 = sum(
+                0.25 <= r[arm43 + "_ratio"] <= 4.0
+                for r in rows43)
+            print(f"SWEEP RESULT: M43-jointtrim {kind} "
+                  f"{arm43} mean {arm43}="
+                  f"{mean43[arm43]:.3f} "
+                  f"err_under={mean43['err_under']:.3f} "
+                  f"err_over={mean43['err_over']:.3f} "
+                  f"err_oracle={mean43['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean43[arm43] / mean43['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global="
+                  f"{wt43}/{n43c} "
+                  f"centre_within_4x={centre_ok43}/{n43c}")
