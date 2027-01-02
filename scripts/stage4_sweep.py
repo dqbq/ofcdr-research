@@ -2163,3 +2163,153 @@ if __name__ == "__main__":
                   f"{mean38[arm] / mean38['err_oracle']:.3f} "
                   f"wins_or_ties_vs_best_global={wt38}/{n38c} "
                   f"centre_within_4x={centre_ok38}/{n38c}")
+
+    # M39: boundary-triggered spatial fallback (Report 37
+    # spec). Spectral centre = M38 arm a (all modes).
+    # Spatial centre d_mad = n^2 * mad_hat^2 with the M28
+    # MAD-Laplacian hat. Arm a: use d_mad iff the spectral
+    # MLE sits at the lower grid boundary (expo <= -5.9,
+    # i.e. no identifiable spectral noise floor). Arm b:
+    # use d_mad iff a_hat < 0.90 (fitted signal scale at
+    # least 10% below prior q: spectral family
+    # misspecified). Hedge r=4 as M33-M38. Fresh seeds
+    # 73-75.
+    m39_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (73, 74, 75):
+                base39 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y39, c39 = base39["_y"], base39["_c13"]
+                x_true39 = base39["_x_true"]
+                n39 = y39.shape[0]
+                idx39 = [np.arange(n39), np.arange(n39) + n39]
+                w2_39 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx39[a], idx39[b])]
+                     for b in range(2)]) for a in range(2)])
+                g39 = np.exp(-0.5 * s_true * s_true * w2_39)
+                P39 = 16.0 * c39 * (1.0 + w2_39) ** (-2.0)
+                q39 = c39 * (g39 * g39
+                             * (1.0 + w2_39) ** (-2.0)).sum(
+                                 axis=(0, 1))
+                Y39 = np.fft.fft2(y39)
+                sig39 = (g39 * g39 * P39).sum(axis=(0, 1)) / 16.0
+                d_true39 = float(n39 * n39) * 0.05 ** 2
+                qf39 = q39.ravel()
+                pf39 = (np.abs(Y39) ** 2).ravel()
+                mask39 = np.ones(qf39.size, dtype=bool)
+                mask39[0] = False
+                qm39 = qf39[mask39]
+                pm39 = pf39[mask39]
+                q_ref39 = float(np.median(qm39[qm39 > 0]))
+
+                def profile_a39(d_c):
+                    lo, hi = -2.0, 2.0
+                    gr = (ex.math.sqrt(5.0) - 1.0) / 2.0
+
+                    def nll(log_a):
+                        v = (10.0 ** log_a) * qm39 + d_c
+                        return float((np.log(v)
+                                      + pm39 / v).sum())
+
+                    c1 = hi - gr * (hi - lo)
+                    c2 = lo + gr * (hi - lo)
+                    f1, f2 = nll(c1), nll(c2)
+                    for _ in range(30):
+                        if f1 < f2:
+                            hi, c2, f2 = c2, c1, f1
+                            c1 = hi - gr * (hi - lo)
+                            f1 = nll(c1)
+                        else:
+                            lo, c1, f1 = c1, c2, f2
+                            c2 = lo + gr * (hi - lo)
+                            f2 = nll(c2)
+                    log_a = 0.5 * (lo + hi)
+                    return nll(log_a), 10.0 ** log_a
+
+                best39 = None
+                for expo in np.arange(-6.0, 2.0001, 0.1):
+                    d_c = q_ref39 * 10.0 ** float(expo)
+                    val, a_hat = profile_a39(d_c)
+                    if best39 is None or val < best39[0]:
+                        best39 = (val, d_c, a_hat, float(expo))
+                for off in np.arange(-0.09, 0.0901, 0.01):
+                    expo = best39[3] + float(off)
+                    d_c = q_ref39 * 10.0 ** expo
+                    val, a_hat = profile_a39(d_c)
+                    if val < best39[0]:
+                        best39 = (val, d_c, a_hat, expo)
+                d_spec39 = max(best39[1], 1e-12)
+                a_hat39, expo39 = best39[2], best39[3]
+                mad39 = m28_mad_sigma_hat(y39)
+                d_mad39 = float(n39 * n39) * mad39 ** 2
+                sel_a39 = expo39 <= -5.9
+                sel_b39 = a_hat39 < 0.90
+
+                def hedge39(d_c):
+                    d_hat = np.where(q39 > d_c, d_c / 4.0,
+                                     4.0 * d_c)
+                    denom = sig39 + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx39[a], idx39[b])] = (
+                                P39[a, b] * (0.25 * g39[a, b])
+                                / denom * Y39)
+                    x = np.fft.ifft2(X).real
+                    return float(np.linalg.norm(x - x_true39))
+
+                d_a39 = d_mad39 if sel_a39 else d_spec39
+                d_b39 = d_mad39 if sel_b39 else d_spec39
+                err_a39 = hedge39(d_a39)
+                err_b39 = hedge39(d_b39)
+                errs39 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg39 = m12_posterior(y39, s_true, 2.0, c39,
+                                         sigma=sg)
+                    errs39[sg] = float(np.linalg.norm(
+                        xg39 - x_true39))
+                m39_rows.append(
+                    {"kind": kind, "err_a": err_a39,
+                     "err_b": err_b39,
+                     "ratio_a": d_a39 / d_true39,
+                     "ratio_b": d_b39 / d_true39,
+                     "err_under": errs39[0.005],
+                     "err_oracle": errs39[0.05],
+                     "err_over": errs39[0.5]})
+                print(f"  M39 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      f"err_a_boundary={err_a39:.3f} "
+                      f"centre_ratio_a={d_a39 / d_true39:.3f} "
+                      f"sel_a={sel_a39} "
+                      f"err_b_ahat={err_b39:.3f} "
+                      f"centre_ratio_b={d_b39 / d_true39:.3f} "
+                      f"sel_b={sel_b39} "
+                      f"spec_ratio={d_spec39 / d_true39:.3f} "
+                      f"mad_ratio={d_mad39 / d_true39:.3f} "
+                      f"a_hat={a_hat39:.3f} expo={expo39:.2f} "
+                      f"err_under={errs39[0.005]:.3f} "
+                      f"err_over={errs39[0.5]:.3f} "
+                      f"err_oracle={errs39[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows39 = [r for r in m39_rows if r["kind"] == kind]
+        n39c = len(rows39)
+        for arm, rkey in (("err_a", "ratio_a"),
+                          ("err_b", "ratio_b")):
+            mean39 = {k: sum(r[k] for r in rows39) / n39c
+                      for k in (arm, "err_under",
+                                "err_oracle", "err_over")}
+            wt39 = sum(r[arm] <= min(r["err_under"],
+                                     r["err_over"]) + 1e-9
+                       for r in rows39)
+            centre_ok39 = sum(0.25 <= r[rkey] <= 4.0
+                              for r in rows39)
+            print(f"SWEEP RESULT: M39-fallback {kind} {arm} "
+                  f"mean {arm}={mean39[arm]:.3f} "
+                  f"err_under={mean39['err_under']:.3f} "
+                  f"err_over={mean39['err_over']:.3f} "
+                  f"err_oracle={mean39['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean39[arm] / mean39['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global={wt39}/{n39c} "
+                  f"centre_within_4x={centre_ok39}/{n39c}")
