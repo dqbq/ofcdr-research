@@ -1669,3 +1669,99 @@ if __name__ == "__main__":
                   f"ratio_oracle="
                   f"{mean34[arm] / mean34['err_oracle']:.3f} "
                   f"wins_or_ties_vs_best_global={wt34}/{n34c}")
+
+    # M35: centre-free hedge (Report 33 spec). Centre
+    # d_c estimated from y alone: mean(|Y|^2 - q) over
+    # lowest-decile (arm a) / lowest-quartile (arm b) q
+    # modes; no nominal sigma0 anywhere. Hedge r=4
+    # (M34a dose): d_hat = d_c/4 if q > d_c else 4*d_c.
+    # Fresh seeds 61-63.
+    m35_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (61, 62, 63):
+                base35 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y35, c35 = base35["_y"], base35["_c13"]
+                x_true35 = base35["_x_true"]
+                n35 = y35.shape[0]
+                idx35 = [np.arange(n35), np.arange(n35) + n35]
+                w2_35 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx35[a], idx35[b])]
+                     for b in range(2)]) for a in range(2)])
+                g35 = np.exp(-0.5 * s_true * s_true * w2_35)
+                P35 = 16.0 * c35 * (1.0 + w2_35) ** (-2.0)
+                q35 = c35 * (g35 * g35
+                             * (1.0 + w2_35) ** (-2.0)).sum(
+                                 axis=(0, 1))
+                Y35 = np.fft.fft2(y35)
+                sig35 = (g35 * g35 * P35).sum(axis=(0, 1)) / 16.0
+                d_true35 = float(n35 * n35) * 0.05 ** 2
+                resid35 = (np.abs(Y35) ** 2 - q35).ravel()
+                order35 = np.argsort(q35.ravel())
+
+                def hedge35(frac):
+                    k = max(1, int(round(frac * resid35.size)))
+                    d_c = float(resid35[order35[:k]].mean())
+                    d_c = max(d_c, 1e-12)
+                    d_hat = np.where(q35 > d_c, d_c / 4.0,
+                                     4.0 * d_c)
+                    denom = sig35 + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx35[a], idx35[b])] = (
+                                P35[a, b] * (0.25 * g35[a, b])
+                                / denom * Y35)
+                    x = np.fft.ifft2(X).real
+                    return (float(np.linalg.norm(x - x_true35)),
+                            d_c / d_true35)
+
+                err_a35, ratio_a35 = hedge35(0.10)
+                err_b35, ratio_b35 = hedge35(0.25)
+                errs35 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg35 = m12_posterior(y35, s_true, 2.0, c35,
+                                         sigma=sg)
+                    errs35[sg] = float(np.linalg.norm(
+                        xg35 - x_true35))
+                row35 = {"kind": kind,
+                         "err_a": err_a35,
+                         "err_b": err_b35,
+                         "ratio_a": ratio_a35,
+                         "ratio_b": ratio_b35,
+                         "err_under": errs35[0.005],
+                         "err_oracle": errs35[0.05],
+                         "err_over": errs35[0.5]}
+                m35_rows.append(row35)
+                print(f"  M35 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      f"err_a_decile={err_a35:.3f} "
+                      f"centre_ratio_a={ratio_a35:.3f} "
+                      f"err_b_quartile={err_b35:.3f} "
+                      f"centre_ratio_b={ratio_b35:.3f} "
+                      f"err_under={errs35[0.005]:.3f} "
+                      f"err_over={errs35[0.5]:.3f} "
+                      f"err_oracle={errs35[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows35 = [r for r in m35_rows if r["kind"] == kind]
+        n35c = len(rows35)
+        for arm, rkey in (("err_a", "ratio_a"),
+                          ("err_b", "ratio_b")):
+            mean35 = {k: sum(r[k] for r in rows35) / n35c
+                      for k in (arm, "err_under",
+                                "err_oracle", "err_over")}
+            wt35 = sum(r[arm] <= min(r["err_under"],
+                                     r["err_over"]) + 1e-9
+                       for r in rows35)
+            centre_ok35 = sum(0.25 <= r[rkey] <= 4.0
+                              for r in rows35)
+            print(f"SWEEP RESULT: M35-centrefree {kind} {arm} "
+                  f"mean {arm}={mean35[arm]:.3f} "
+                  f"err_under={mean35['err_under']:.3f} "
+                  f"err_over={mean35['err_over']:.3f} "
+                  f"err_oracle={mean35['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean35[arm] / mean35['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global={wt35}/{n35c} "
+                  f"centre_within_4x={centre_ok35}/{n35c}")
