@@ -2971,3 +2971,180 @@ if __name__ == "__main__":
                   f"wins_or_ties_vs_best_global="
                   f"{wt43}/{n43c} "
                   f"centre_within_4x={centre_ok43}/{n43c}")
+
+    # M44: gamma-prior joint trim5 (Report 42 spec). M43 joint
+    # arms floored gamma at 1.0 and failed lineart badly;
+    # gamma freedom is the binding constraint. Arms: A gamma
+    # restricted to [1.5,2.5]; B penalty 100*(gamma-2)^2 on
+    # NLL; C penalty 400*(gamma-2)^2. All joint trim5.
+    # Fresh seeds 88-90, same bars.
+    m44_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (88, 89, 90):
+                base44 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y44, c44 = base44["_y"], base44["_c13"]
+                x_true44 = base44["_x_true"]
+                n44 = y44.shape[0]
+                idx44 = [np.arange(n44), np.arange(n44) + n44]
+                w2_44 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx44[a], idx44[b])]
+                     for b in range(2)]) for a in range(2)])
+                Y44 = np.fft.fft2(y44)
+                pf44 = (np.abs(Y44) ** 2).ravel()
+                mask44 = np.ones(pf44.size, dtype=bool)
+                mask44[0] = False
+                pm44 = pf44[mask44]
+                sig_grid44 = 10.0 ** (-3.0 + 0.25
+                                      * np.arange(13))
+                noise44 = (float(n44 * n44)
+                           * sig_grid44 ** 2)[:, None]
+                d_mad44 = float(n44 * n44) \
+                    * m28_mad_sigma_hat(y44) ** 2
+                d_true44 = float(n44 * n44) * 0.05 ** 2
+
+                def fit44(s_cands, gam_cands, trim, mode, pen=0.0):
+                    thr44 = np.quantile(pf44[1:], 1.0 - trim)
+                    if mode == "winsor":
+                        tmask44 = np.ones(pf44.size,
+                                          dtype=bool)
+                        tmask44[0] = False
+                        pm44t = np.minimum(
+                            pf44, thr44)[tmask44]
+                    else:
+                        tmask44 = pf44 <= thr44
+                        tmask44[0] = False
+                        pm44t = pf44[tmask44]
+                    best = None
+                    for s_cand in s_cands:
+                        gauss = np.exp(-float(s_cand) ** 2
+                                       * w2_44)
+                        for gam_cand in gam_cands:
+                            v = (gauss * (1.0 + w2_44)
+                                 ** (-float(gam_cand))
+                                 ).sum(axis=(0, 1)).ravel()
+                            v = v[tmask44]
+
+                            def nll(log_c, v=v):
+                                var = (np.exp(log_c)[:, None]
+                                       * v[None, :]
+                                       + noise44)
+                                return (np.log(var)
+                                        + pm44t[None, :] / var
+                                        ).sum(axis=1)
+
+                            gr = (ex.math.sqrt(5.0) - 1.0) / 2.0
+                            lo = np.full(13, -20.0)
+                            hi = np.full(13, 20.0)
+                            for _ in range(40):
+                                c1 = hi - gr * (hi - lo)
+                                c2 = lo + gr * (hi - lo)
+                                left = nll(c1) < nll(c2)
+                                hi = np.where(left, c2, hi)
+                                lo = np.where(left, lo, c1)
+                            log_c = 0.5 * (lo + hi)
+                            nlls = nll(log_c)
+                            k = int(np.argmin(nlls))
+                            score44 = float(nlls[k]) + pen * (float(gam_cand) - 2.0) ** 2
+                            if best is None \
+                                    or score44 < best[0]:
+                                best = (score44,
+                                        float(s_cand),
+                                        float(gam_cand),
+                                        float(np.exp(
+                                            log_c[k])),
+                                        float(sig_grid44[k]),
+                                        k)
+                    return best
+
+                def err44(fit):
+                    _, s_h, gam_h, c_h, sig_h, k_h = fit
+                    d_spec = float(n44 * n44) * sig_h ** 2
+                    d_c = d_mad44 if k_h == 0 else d_spec
+                    g = np.exp(-0.5 * s_h ** 2 * w2_44)
+                    P = 16.0 * c_h * (1.0 + w2_44) ** (-gam_h)
+                    q = c_h * (np.exp(-s_h ** 2 * w2_44)
+                               * (1.0 + w2_44)
+                               ** (-gam_h)).sum(axis=(0, 1))
+                    d_hat = np.where(q > d_c, d_c / 4.0,
+                                     4.0 * d_c)
+                    denom = q + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx44[a], idx44[b])] = (
+                                P[a, b] * (0.25 * g[a, b])
+                                / denom * Y44)
+                    x = np.fft.ifft2(X).real
+                    return (float(np.linalg.norm(
+                        x - x_true44)), d_c / d_true44)
+
+                s_grid44 = np.arange(0.40, 1.601, 0.1)
+                gam_grid44 = np.arange(1.0, 3.001, 0.25)
+                fits44 = {
+                    "A_gamrange_trim5": fit44(
+                        s_grid44,
+                        np.arange(1.5, 2.501, 0.25),
+                        0.05, "trim"),
+                    "B_gampen100_trim5": fit44(
+                        s_grid44, gam_grid44, 0.05, "trim",
+                        pen=100.0),
+                    "C_gampen400_trim5": fit44(
+                        s_grid44, gam_grid44, 0.05, "trim",
+                        pen=400.0),
+                }
+                errs44 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg44 = m12_posterior(y44, s_true, 2.0,
+                                         c44, sigma=sg)
+                    errs44[sg] = float(np.linalg.norm(
+                        xg44 - x_true44))
+                row44 = {"kind": kind,
+                         "err_under": errs44[0.005],
+                         "err_oracle": errs44[0.05],
+                         "err_over": errs44[0.5]}
+                log44 = []
+                for arm44, fit in fits44.items():
+                    e44, r44 = err44(fit)
+                    row44[arm44] = e44
+                    row44[arm44 + "_ratio"] = r44
+                    log44.append(
+                        f"{arm44}: s_hat={fit[1]:.2f} "
+                        f"gamma_hat={fit[2]:.2f} "
+                        f"sigma_hat={fit[4]:.5f} k={fit[5]} "
+                        f"err={e44:.3f} "
+                        f"centre_ratio={r44:.3f}")
+                m44_rows.append(row44)
+                print(f"  M44 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      + " | ".join(log44)
+                      + f" err_under={errs44[0.005]:.3f} "
+                      f"err_over={errs44[0.5]:.3f} "
+                      f"err_oracle={errs44[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows44 = [r for r in m44_rows if r["kind"] == kind]
+        n44c = len(rows44)
+        for arm44 in ("A_gamrange_trim5",
+                      "B_gampen100_trim5",
+                      "C_gampen400_trim5"):
+            mean44 = {k: sum(r[k] for r in rows44) / n44c
+                      for k in (arm44, "err_under",
+                                "err_oracle", "err_over")}
+            wt44 = sum(r[arm44] <= min(r["err_under"],
+                                       r["err_over"]) + 1e-9
+                       for r in rows44)
+            centre_ok44 = sum(
+                0.25 <= r[arm44 + "_ratio"] <= 4.0
+                for r in rows44)
+            print(f"SWEEP RESULT: M44-gamprior {kind} "
+                  f"{arm44} mean {arm44}="
+                  f"{mean44[arm44]:.3f} "
+                  f"err_under={mean44['err_under']:.3f} "
+                  f"err_over={mean44['err_over']:.3f} "
+                  f"err_oracle={mean44['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean44[arm44] / mean44['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global="
+                  f"{wt44}/{n44c} "
+                  f"centre_within_4x={centre_ok44}/{n44c}")
