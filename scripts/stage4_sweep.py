@@ -3520,3 +3520,194 @@ if __name__ == "__main__":
                   f"{wt46}/{n46c} "
                   f"centre_within_4x={centre_ok46}/{n46c} "
                   f"oracle_wins={oracle_wt46}/{n46c}")
+    # M47: C-shrink sigma-robustness, seeds 97-99 (Report 45 spec).
+    # M44 gamma prior failed both classes (wins bar);
+    # fixed-gamma trim5 (M42-B) is the only pass so far.
+    # Arms: A fixed gamma=2 trim5 replication; B same fit,
+    # s_hat+0.1 at reconstruction; C same fit, s_hat shrunk
+    # toward 1.15 by 0.8. Oracle wins ceiling printed.
+    # Fresh seeds 97-99, same bars (last block only).
+    m47_rows = []
+    for kind in ("natural", "lineart"):
+        for sig_true47 in (0.02, 0.10):
+            for s_true in (0.8, 1.0, 1.3, 1.5):
+                for seed in (97, 98, 99):
+                    base47 = one(kind, seed, s_true, sigma=sig_true47,
+                                 sigma_assumed=sig_true47)
+                    y47, c47 = base47["_y"], base47["_c13"]
+                    x_true47 = base47["_x_true"]
+                    n47 = y47.shape[0]
+                    idx47 = [np.arange(n47), np.arange(n47) + n47]
+                    w2_47 = np.stack([np.stack(
+                        [ex.R2[np.ix_(idx47[a], idx47[b])]
+                         for b in range(2)]) for a in range(2)])
+                    Y47 = np.fft.fft2(y47)
+                    pf47 = (np.abs(Y47) ** 2).ravel()
+                    mask47 = np.ones(pf47.size, dtype=bool)
+                    mask47[0] = False
+                    pm47 = pf47[mask47]
+                    sig_grid47 = 10.0 ** (-3.0 + 0.25
+                                          * np.arange(13))
+                    noise47 = (float(n47 * n47)
+                               * sig_grid47 ** 2)[:, None]
+                    d_mad47 = float(n47 * n47) \
+                        * m28_mad_sigma_hat(y47) ** 2
+                    d_true47 = float(n47 * n47) * sig_true47 ** 2
+
+                    def fit47(s_cands, gam_cands, trim, mode, pen=0.0):
+                        thr47 = np.quantile(pf47[1:], 1.0 - trim)
+                        if mode == "winsor":
+                            tmask47 = np.ones(pf47.size,
+                                              dtype=bool)
+                            tmask47[0] = False
+                            pm47t = np.minimum(
+                                pf47, thr47)[tmask47]
+                        else:
+                            tmask47 = pf47 <= thr47
+                            tmask47[0] = False
+                            pm47t = pf47[tmask47]
+                        best = None
+                        for s_cand in s_cands:
+                            gauss = np.exp(-float(s_cand) ** 2
+                                           * w2_47)
+                            for gam_cand in gam_cands:
+                                v = (gauss * (1.0 + w2_47)
+                                     ** (-float(gam_cand))
+                                     ).sum(axis=(0, 1)).ravel()
+                                v = v[tmask47]
+
+                                def nll(log_c, v=v):
+                                    var = (np.exp(log_c)[:, None]
+                                           * v[None, :]
+                                           + noise47)
+                                    return (np.log(var)
+                                            + pm47t[None, :] / var
+                                            ).sum(axis=1)
+
+                                gr = (ex.math.sqrt(5.0) - 1.0) / 2.0
+                                lo = np.full(13, -20.0)
+                                hi = np.full(13, 20.0)
+                                for _ in range(40):
+                                    c1 = hi - gr * (hi - lo)
+                                    c2 = lo + gr * (hi - lo)
+                                    left = nll(c1) < nll(c2)
+                                    hi = np.where(left, c2, hi)
+                                    lo = np.where(left, lo, c1)
+                                log_c = 0.5 * (lo + hi)
+                                nlls = nll(log_c)
+                                k = int(np.argmin(nlls))
+                                score47 = float(nlls[k]) + pen * (float(gam_cand) - 2.0) ** 2
+                                if best is None \
+                                        or score47 < best[0]:
+                                    best = (score47,
+                                            float(s_cand),
+                                            float(gam_cand),
+                                            float(np.exp(
+                                                log_c[k])),
+                                            float(sig_grid47[k]),
+                                            k)
+                        return best
+
+                    def err47(fit, s_use=None):
+                        _, s_h, gam_h, c_h, sig_h, k_h = fit
+                        if s_use is not None:
+                            s_h = s_use
+                        d_spec = float(n47 * n47) * sig_h ** 2
+                        d_c = d_mad47 if k_h == 0 else d_spec
+                        g = np.exp(-0.5 * s_h ** 2 * w2_47)
+                        P = 16.0 * c_h * (1.0 + w2_47) ** (-gam_h)
+                        q = c_h * (np.exp(-s_h ** 2 * w2_47)
+                                   * (1.0 + w2_47)
+                                   ** (-gam_h)).sum(axis=(0, 1))
+                        d_hat = np.where(q > d_c, d_c / 4.0,
+                                         4.0 * d_c)
+                        denom = q + d_hat
+                        X = np.zeros((ex.N, ex.N), dtype=complex)
+                        for a in range(2):
+                            for b in range(2):
+                                X[np.ix_(idx47[a], idx47[b])] = (
+                                    P[a, b] * (0.25 * g[a, b])
+                                    / denom * Y47)
+                        x = np.fft.ifft2(X).real
+                        return (float(np.linalg.norm(
+                            x - x_true47)), d_c / d_true47)
+
+                    s_grid47 = np.arange(0.40, 1.601, 0.1)
+                    gam_grid47 = np.arange(1.0, 3.001, 0.25)
+                    fit_a47 = fit47(s_grid47,
+                                    np.array([2.0]),
+                                    0.05, "trim")
+                    fits47 = {
+                        "A_fixedgam_trim5": fit_a47,
+                        "B_splus_trim5": fit_a47,
+                        "C_sshrink_trim5": fit_a47,
+                    }
+                    errs47 = {}
+                    for sg in (sig_true47 / 10.0, sig_true47,
+                               sig_true47 * 10.0):
+                        xg47 = m12_posterior(y47, s_true, 2.0,
+                                             c47, sigma=sg)
+                        errs47[sg] = float(np.linalg.norm(
+                            xg47 - x_true47))
+                    row47 = {"kind": kind, "sigma": sig_true47,
+                             "err_under": errs47[sig_true47 / 10.0],
+                             "err_oracle": errs47[sig_true47],
+                             "err_over": errs47[sig_true47 * 10.0]}
+                    log47 = []
+                    for arm47, fit in fits47.items():
+                        if arm47 == "B_splus_trim5":
+                            s_use47 = fit[1] + 0.1
+                        elif arm47 == "C_sshrink_trim5":
+                            s_use47 = 1.15 + 0.8 * (fit[1] - 1.15)
+                        else:
+                            s_use47 = None
+                        e47, r47 = err47(fit, s_use47)
+                        row47[arm47] = e47
+                        row47[arm47 + "_ratio"] = r47
+                        log47.append(
+                            f"{arm47}: s_hat={fit[1]:.2f} "
+                            f"gamma_hat={fit[2]:.2f} "
+                            f"sigma_hat={fit[4]:.5f} k={fit[5]} "
+                            f"err={e47:.3f} "
+                            f"centre_ratio={r47:.3f}")
+                    m47_rows.append(row47)
+                    print(f"  M47 {kind} sigma={sig_true47} seed={seed} "
+                          f"s_true={s_true}: "
+                          + " | ".join(log47)
+                          + f" err_under={errs47[sig_true47 / 10.0]:.3f} "
+                          f"err_over={errs47[sig_true47 * 10.0]:.3f} "
+                          f"err_oracle={errs47[sig_true47]:.3f}")
+    for kind in ("natural", "lineart"):
+        for sig_true47 in (0.02, 0.10):
+            rows47 = [r for r in m47_rows
+                      if r["kind"] == kind
+                      and r["sigma"] == sig_true47]
+            n47c = len(rows47)
+            for arm47 in ("A_fixedgam_trim5",
+                          "B_splus_trim5",
+                          "C_sshrink_trim5"):
+                mean47 = {k: sum(r[k] for r in rows47) / n47c
+                          for k in (arm47, "err_under",
+                                    "err_oracle", "err_over")}
+                wt47 = sum(r[arm47] <= min(r["err_under"],
+                                           r["err_over"]) + 1e-9
+                           for r in rows47)
+                oracle_wt47 = sum(
+                    r["err_oracle"] <= min(r["err_under"],
+                                           r["err_over"]) + 1e-9
+                    for r in rows47)
+                centre_ok47 = sum(
+                    0.25 <= r[arm47 + "_ratio"] <= 4.0
+                    for r in rows47)
+                print(f"SWEEP RESULT: M47-sigma {kind} sigma={sig_true47} "
+                      f"{arm47} mean {arm47}="
+                      f"{mean47[arm47]:.3f} "
+                      f"err_under={mean47['err_under']:.3f} "
+                      f"err_over={mean47['err_over']:.3f} "
+                      f"err_oracle={mean47['err_oracle']:.3f} "
+                      f"ratio_oracle="
+                      f"{mean47[arm47] / mean47['err_oracle']:.3f} "
+                      f"wins_or_ties_vs_best_global="
+                      f"{wt47}/{n47c} "
+                      f"centre_within_4x={centre_ok47}/{n47c} "
+                      f"oracle_wins={oracle_wt47}/{n47c}")
