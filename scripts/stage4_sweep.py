@@ -1587,3 +1587,85 @@ if __name__ == "__main__":
               f"ratio_oracle="
               f"{mean33['err33'] / mean33['err_oracle']:.3f} "
               f"wins_vs_best_global={wins33}/{n33c}")
+
+    # M34: hedge dose + centre misspecification (Report 32
+    # spec). Arms: (a) r=4, centre sigma0=0.05 (true);
+    # (b) r=100, centre 0.005 (10x under); (c) r=100,
+    # centre 0.5 (10x over). t computed with nominal d0,
+    # as a practitioner would. d_hat = d0/r if t>1 else
+    # r*d0. Fresh seeds 58-60.
+    m34_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (58, 59, 60):
+                base34 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y34, c34 = base34["_y"], base34["_c13"]
+                x_true34 = base34["_x_true"]
+                n34 = y34.shape[0]
+                idx34 = [np.arange(n34), np.arange(n34) + n34]
+                w2_34 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx34[a], idx34[b])]
+                     for b in range(2)]) for a in range(2)])
+                g34 = np.exp(-0.5 * s_true * s_true * w2_34)
+                P34 = 16.0 * c34 * (1.0 + w2_34) ** (-2.0)
+                q34 = c34 * (g34 * g34
+                             * (1.0 + w2_34) ** (-2.0)).sum(
+                                 axis=(0, 1))
+                Y34 = np.fft.fft2(y34)
+                sig34 = (g34 * g34 * P34).sum(axis=(0, 1)) / 16.0
+
+                def hedge34(sigma0, r):
+                    d0 = float(n34 * n34) * sigma0 ** 2
+                    t = q34 / d0
+                    d_hat = np.where(t > 1.0, d0 / r, r * d0)
+                    denom = sig34 + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx34[a], idx34[b])] = (
+                                P34[a, b] * (0.25 * g34[a, b])
+                                / denom * Y34)
+                    x = np.fft.ifft2(X).real
+                    return float(np.linalg.norm(x - x_true34))
+
+                errs34 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg34 = m12_posterior(y34, s_true, 2.0, c34,
+                                         sigma=sg)
+                    errs34[sg] = float(np.linalg.norm(
+                        xg34 - x_true34))
+                row34 = {"kind": kind,
+                         "err_a": hedge34(0.05, 4.0),
+                         "err_b": hedge34(0.005, 100.0),
+                         "err_c": hedge34(0.5, 100.0),
+                         "err_under": errs34[0.005],
+                         "err_oracle": errs34[0.05],
+                         "err_over": errs34[0.5]}
+                m34_rows.append(row34)
+                print(f"  M34 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      f"err_a_r4={row34['err_a']:.3f} "
+                      f"err_b_centreUnder={row34['err_b']:.3f} "
+                      f"err_c_centreOver={row34['err_c']:.3f} "
+                      f"err_under={errs34[0.005]:.3f} "
+                      f"err_over={errs34[0.5]:.3f} "
+                      f"err_oracle={errs34[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows34 = [r for r in m34_rows if r["kind"] == kind]
+        n34c = len(rows34)
+        for arm in ("err_a", "err_b", "err_c"):
+            mean34 = {k: sum(r[k] for r in rows34) / n34c
+                      for k in (arm, "err_under",
+                                "err_oracle", "err_over")}
+            wt34 = sum(r[arm] <= min(r["err_under"],
+                                     r["err_over"]) + 1e-9
+                       for r in rows34)
+            print(f"SWEEP RESULT: M34-hedge {kind} {arm} "
+                  f"mean {arm}={mean34[arm]:.3f} "
+                  f"err_under={mean34['err_under']:.3f} "
+                  f"err_over={mean34['err_over']:.3f} "
+                  f"err_oracle={mean34['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean34[arm] / mean34['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global={wt34}/{n34c}")
