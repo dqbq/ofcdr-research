@@ -3334,3 +3334,189 @@ if __name__ == "__main__":
                   f"{wt45}/{n45c} "
                   f"centre_within_4x={centre_ok45}/{n45c} "
                   f"oracle_wins={oracle_wt45}/{n45c}")
+    # M46: C-shrink replication on fresh seeds 94-96 (Report 44 spec).
+    # M44 gamma prior failed both classes (wins bar);
+    # fixed-gamma trim5 (M42-B) is the only pass so far.
+    # Arms: A fixed gamma=2 trim5 replication; B same fit,
+    # s_hat+0.1 at reconstruction; C same fit, s_hat shrunk
+    # toward 1.15 by 0.8. Oracle wins ceiling printed.
+    # Fresh seeds 94-96, same bars (last block only).
+    m46_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (94, 95, 96):
+                base46 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y46, c46 = base46["_y"], base46["_c13"]
+                x_true46 = base46["_x_true"]
+                n46 = y46.shape[0]
+                idx46 = [np.arange(n46), np.arange(n46) + n46]
+                w2_46 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx46[a], idx46[b])]
+                     for b in range(2)]) for a in range(2)])
+                Y46 = np.fft.fft2(y46)
+                pf46 = (np.abs(Y46) ** 2).ravel()
+                mask46 = np.ones(pf46.size, dtype=bool)
+                mask46[0] = False
+                pm46 = pf46[mask46]
+                sig_grid46 = 10.0 ** (-3.0 + 0.25
+                                      * np.arange(13))
+                noise46 = (float(n46 * n46)
+                           * sig_grid46 ** 2)[:, None]
+                d_mad46 = float(n46 * n46) \
+                    * m28_mad_sigma_hat(y46) ** 2
+                d_true46 = float(n46 * n46) * 0.05 ** 2
+
+                def fit46(s_cands, gam_cands, trim, mode, pen=0.0):
+                    thr46 = np.quantile(pf46[1:], 1.0 - trim)
+                    if mode == "winsor":
+                        tmask46 = np.ones(pf46.size,
+                                          dtype=bool)
+                        tmask46[0] = False
+                        pm46t = np.minimum(
+                            pf46, thr46)[tmask46]
+                    else:
+                        tmask46 = pf46 <= thr46
+                        tmask46[0] = False
+                        pm46t = pf46[tmask46]
+                    best = None
+                    for s_cand in s_cands:
+                        gauss = np.exp(-float(s_cand) ** 2
+                                       * w2_46)
+                        for gam_cand in gam_cands:
+                            v = (gauss * (1.0 + w2_46)
+                                 ** (-float(gam_cand))
+                                 ).sum(axis=(0, 1)).ravel()
+                            v = v[tmask46]
+
+                            def nll(log_c, v=v):
+                                var = (np.exp(log_c)[:, None]
+                                       * v[None, :]
+                                       + noise46)
+                                return (np.log(var)
+                                        + pm46t[None, :] / var
+                                        ).sum(axis=1)
+
+                            gr = (ex.math.sqrt(5.0) - 1.0) / 2.0
+                            lo = np.full(13, -20.0)
+                            hi = np.full(13, 20.0)
+                            for _ in range(40):
+                                c1 = hi - gr * (hi - lo)
+                                c2 = lo + gr * (hi - lo)
+                                left = nll(c1) < nll(c2)
+                                hi = np.where(left, c2, hi)
+                                lo = np.where(left, lo, c1)
+                            log_c = 0.5 * (lo + hi)
+                            nlls = nll(log_c)
+                            k = int(np.argmin(nlls))
+                            score46 = float(nlls[k]) + pen * (float(gam_cand) - 2.0) ** 2
+                            if best is None \
+                                    or score46 < best[0]:
+                                best = (score46,
+                                        float(s_cand),
+                                        float(gam_cand),
+                                        float(np.exp(
+                                            log_c[k])),
+                                        float(sig_grid46[k]),
+                                        k)
+                    return best
+
+                def err46(fit, s_use=None):
+                    _, s_h, gam_h, c_h, sig_h, k_h = fit
+                    if s_use is not None:
+                        s_h = s_use
+                    d_spec = float(n46 * n46) * sig_h ** 2
+                    d_c = d_mad46 if k_h == 0 else d_spec
+                    g = np.exp(-0.5 * s_h ** 2 * w2_46)
+                    P = 16.0 * c_h * (1.0 + w2_46) ** (-gam_h)
+                    q = c_h * (np.exp(-s_h ** 2 * w2_46)
+                               * (1.0 + w2_46)
+                               ** (-gam_h)).sum(axis=(0, 1))
+                    d_hat = np.where(q > d_c, d_c / 4.0,
+                                     4.0 * d_c)
+                    denom = q + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx46[a], idx46[b])] = (
+                                P[a, b] * (0.25 * g[a, b])
+                                / denom * Y46)
+                    x = np.fft.ifft2(X).real
+                    return (float(np.linalg.norm(
+                        x - x_true46)), d_c / d_true46)
+
+                s_grid46 = np.arange(0.40, 1.601, 0.1)
+                gam_grid46 = np.arange(1.0, 3.001, 0.25)
+                fit_a46 = fit46(s_grid46,
+                                np.array([2.0]),
+                                0.05, "trim")
+                fits46 = {
+                    "A_fixedgam_trim5": fit_a46,
+                    "B_splus_trim5": fit_a46,
+                    "C_sshrink_trim5": fit_a46,
+                }
+                errs46 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg46 = m12_posterior(y46, s_true, 2.0,
+                                         c46, sigma=sg)
+                    errs46[sg] = float(np.linalg.norm(
+                        xg46 - x_true46))
+                row46 = {"kind": kind,
+                         "err_under": errs46[0.005],
+                         "err_oracle": errs46[0.05],
+                         "err_over": errs46[0.5]}
+                log46 = []
+                for arm46, fit in fits46.items():
+                    if arm46 == "B_splus_trim5":
+                        s_use46 = fit[1] + 0.1
+                    elif arm46 == "C_sshrink_trim5":
+                        s_use46 = 1.15 + 0.8 * (fit[1] - 1.15)
+                    else:
+                        s_use46 = None
+                    e46, r46 = err46(fit, s_use46)
+                    row46[arm46] = e46
+                    row46[arm46 + "_ratio"] = r46
+                    log46.append(
+                        f"{arm46}: s_hat={fit[1]:.2f} "
+                        f"gamma_hat={fit[2]:.2f} "
+                        f"sigma_hat={fit[4]:.5f} k={fit[5]} "
+                        f"err={e46:.3f} "
+                        f"centre_ratio={r46:.3f}")
+                m46_rows.append(row46)
+                print(f"  M46 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      + " | ".join(log46)
+                      + f" err_under={errs46[0.005]:.3f} "
+                      f"err_over={errs46[0.5]:.3f} "
+                      f"err_oracle={errs46[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows46 = [r for r in m46_rows if r["kind"] == kind]
+        n46c = len(rows46)
+        for arm46 in ("A_fixedgam_trim5",
+                      "B_splus_trim5",
+                      "C_sshrink_trim5"):
+            mean46 = {k: sum(r[k] for r in rows46) / n46c
+                      for k in (arm46, "err_under",
+                                "err_oracle", "err_over")}
+            wt46 = sum(r[arm46] <= min(r["err_under"],
+                                       r["err_over"]) + 1e-9
+                       for r in rows46)
+            oracle_wt46 = sum(
+                r["err_oracle"] <= min(r["err_under"],
+                                       r["err_over"]) + 1e-9
+                for r in rows46)
+            centre_ok46 = sum(
+                0.25 <= r[arm46 + "_ratio"] <= 4.0
+                for r in rows46)
+            print(f"SWEEP RESULT: M46-replication {kind} "
+                  f"{arm46} mean {arm46}="
+                  f"{mean46[arm46]:.3f} "
+                  f"err_under={mean46['err_under']:.3f} "
+                  f"err_over={mean46['err_over']:.3f} "
+                  f"err_oracle={mean46['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean46[arm46] / mean46['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global="
+                  f"{wt46}/{n46c} "
+                  f"centre_within_4x={centre_ok46}/{n46c} "
+                  f"oracle_wins={oracle_wt46}/{n46c}")
