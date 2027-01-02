@@ -1765,3 +1765,111 @@ if __name__ == "__main__":
                   f"{mean35[arm] / mean35['err_oracle']:.3f} "
                   f"wins_or_ties_vs_best_global={wt35}/{n35c} "
                   f"centre_within_4x={centre_ok35}/{n35c}")
+
+    # M36: two-parameter spectrum-fit centre (Report 34
+    # spec). E|Y|^2 = a*q + d_c fit by OLS on q-decile bin
+    # means; arm a all 10 bins, arm b lowest 5 bins.
+    # Intercept d_c is the centre; hedge r=4 as M35.
+    # Fresh seeds 64-66.
+    m36_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (64, 65, 66):
+                base36 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y36, c36 = base36["_y"], base36["_c13"]
+                x_true36 = base36["_x_true"]
+                n36 = y36.shape[0]
+                idx36 = [np.arange(n36), np.arange(n36) + n36]
+                w2_36 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx36[a], idx36[b])]
+                     for b in range(2)]) for a in range(2)])
+                g36 = np.exp(-0.5 * s_true * s_true * w2_36)
+                P36 = 16.0 * c36 * (1.0 + w2_36) ** (-2.0)
+                q36 = c36 * (g36 * g36
+                             * (1.0 + w2_36) ** (-2.0)).sum(
+                                 axis=(0, 1))
+                Y36 = np.fft.fft2(y36)
+                sig36 = (g36 * g36 * P36).sum(axis=(0, 1)) / 16.0
+                d_true36 = float(n36 * n36) * 0.05 ** 2
+                qf36 = q36.ravel()
+                pf36 = (np.abs(Y36) ** 2).ravel()
+                order36 = np.argsort(qf36)
+                bins36 = np.array_split(order36, 10)
+                qbar36 = np.array([qf36[b].mean()
+                                   for b in bins36])
+                pbar36 = np.array([pf36[b].mean()
+                                   for b in bins36])
+
+                def hedge36(nbins):
+                    qb = qbar36[:nbins]
+                    pb = pbar36[:nbins]
+                    var_q = float(((qb - qb.mean()) ** 2).sum())
+                    a_hat = float(((qb - qb.mean())
+                                   * (pb - pb.mean())).sum()
+                                  / var_q) if var_q > 0 else 1.0
+                    d_c = float(pb.mean() - a_hat * qb.mean())
+                    d_c = max(d_c, 1e-12)
+                    d_hat = np.where(q36 > d_c, d_c / 4.0,
+                                     4.0 * d_c)
+                    denom = sig36 + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx36[a], idx36[b])] = (
+                                P36[a, b] * (0.25 * g36[a, b])
+                                / denom * Y36)
+                    x = np.fft.ifft2(X).real
+                    return (float(np.linalg.norm(x - x_true36)),
+                            d_c / d_true36, a_hat)
+
+                err_a36, ratio_a36, a_a36 = hedge36(10)
+                err_b36, ratio_b36, a_b36 = hedge36(5)
+                errs36 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg36 = m12_posterior(y36, s_true, 2.0, c36,
+                                         sigma=sg)
+                    errs36[sg] = float(np.linalg.norm(
+                        xg36 - x_true36))
+                row36 = {"kind": kind,
+                         "err_a": err_a36,
+                         "err_b": err_b36,
+                         "ratio_a": ratio_a36,
+                         "ratio_b": ratio_b36,
+                         "err_under": errs36[0.005],
+                         "err_oracle": errs36[0.05],
+                         "err_over": errs36[0.5]}
+                m36_rows.append(row36)
+                print(f"  M36 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      f"err_a_allbins={err_a36:.3f} "
+                      f"centre_ratio_a={ratio_a36:.3f} "
+                      f"a_hat_a={a_a36:.3f} "
+                      f"err_b_low5={err_b36:.3f} "
+                      f"centre_ratio_b={ratio_b36:.3f} "
+                      f"a_hat_b={a_b36:.3f} "
+                      f"err_under={errs36[0.005]:.3f} "
+                      f"err_over={errs36[0.5]:.3f} "
+                      f"err_oracle={errs36[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows36 = [r for r in m36_rows if r["kind"] == kind]
+        n36c = len(rows36)
+        for arm, rkey in (("err_a", "ratio_a"),
+                          ("err_b", "ratio_b")):
+            mean36 = {k: sum(r[k] for r in rows36) / n36c
+                      for k in (arm, "err_under",
+                                "err_oracle", "err_over")}
+            wt36 = sum(r[arm] <= min(r["err_under"],
+                                     r["err_over"]) + 1e-9
+                       for r in rows36)
+            centre_ok36 = sum(0.25 <= r[rkey] <= 4.0
+                              for r in rows36)
+            print(f"SWEEP RESULT: M36-specfit {kind} {arm} "
+                  f"mean {arm}={mean36[arm]:.3f} "
+                  f"err_under={mean36['err_under']:.3f} "
+                  f"err_over={mean36['err_over']:.3f} "
+                  f"err_oracle={mean36['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean36[arm] / mean36['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global={wt36}/{n36c} "
+                  f"centre_within_4x={centre_ok36}/{n36c}")
