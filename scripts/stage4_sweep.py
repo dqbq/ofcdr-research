@@ -2477,3 +2477,161 @@ if __name__ == "__main__":
                   f"wins_or_ties_vs_best_global="
                   f"{wt40}/{n40c} "
                   f"centre_within_4x={centre_ok40}/{n40c}")
+
+    # M41: parameter ablation (Report 39 spec). Same joint
+    # Whittle fit and boundary-selector centre as M40, but
+    # one parameter held at truth per arm to localise which
+    # estimation error binds: arm A s=s_true fixed, fit
+    # (gamma, sigma, C); arm B gamma=2 fixed, fit
+    # (s, sigma, C); arm C s=s_true and gamma=2 fixed, fit
+    # (sigma, C). Fresh seeds 79-81, same bars.
+    m41_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (79, 80, 81):
+                base41 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y41, c41 = base41["_y"], base41["_c13"]
+                x_true41 = base41["_x_true"]
+                n41 = y41.shape[0]
+                idx41 = [np.arange(n41), np.arange(n41) + n41]
+                w2_41 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx41[a], idx41[b])]
+                     for b in range(2)]) for a in range(2)])
+                Y41 = np.fft.fft2(y41)
+                pf41 = (np.abs(Y41) ** 2).ravel()
+                mask41 = np.ones(pf41.size, dtype=bool)
+                mask41[0] = False
+                pm41 = pf41[mask41]
+                sig_grid41 = 10.0 ** (-3.0 + 0.25
+                                      * np.arange(13))
+                noise41 = (float(n41 * n41)
+                           * sig_grid41 ** 2)[:, None]
+                d_mad41 = float(n41 * n41) \
+                    * m28_mad_sigma_hat(y41) ** 2
+                d_true41 = float(n41 * n41) * 0.05 ** 2
+
+                def fit41(s_cands, gam_cands):
+                    best = None
+                    for s_cand in s_cands:
+                        gauss = np.exp(-float(s_cand) ** 2
+                                       * w2_41)
+                        for gam_cand in gam_cands:
+                            v = (gauss * (1.0 + w2_41)
+                                 ** (-float(gam_cand))
+                                 ).sum(axis=(0, 1)).ravel()
+                            v = v[mask41]
+
+                            def nll(log_c, v=v):
+                                var = (np.exp(log_c)[:, None]
+                                       * v[None, :]
+                                       + noise41)
+                                return (np.log(var)
+                                        + pm41[None, :] / var
+                                        ).sum(axis=1)
+
+                            gr = (ex.math.sqrt(5.0) - 1.0) / 2.0
+                            lo = np.full(13, -20.0)
+                            hi = np.full(13, 20.0)
+                            for _ in range(40):
+                                c1 = hi - gr * (hi - lo)
+                                c2 = lo + gr * (hi - lo)
+                                left = nll(c1) < nll(c2)
+                                hi = np.where(left, c2, hi)
+                                lo = np.where(left, lo, c1)
+                            log_c = 0.5 * (lo + hi)
+                            nlls = nll(log_c)
+                            k = int(np.argmin(nlls))
+                            if best is None \
+                                    or nlls[k] < best[0]:
+                                best = (float(nlls[k]),
+                                        float(s_cand),
+                                        float(gam_cand),
+                                        float(np.exp(
+                                            log_c[k])),
+                                        float(sig_grid41[k]),
+                                        k)
+                    return best
+
+                def err41(fit):
+                    _, s_h, gam_h, c_h, sig_h, k_h = fit
+                    d_spec = float(n41 * n41) * sig_h ** 2
+                    d_c = d_mad41 if k_h == 0 else d_spec
+                    g = np.exp(-0.5 * s_h ** 2 * w2_41)
+                    P = 16.0 * c_h * (1.0 + w2_41) ** (-gam_h)
+                    q = c_h * (np.exp(-s_h ** 2 * w2_41)
+                               * (1.0 + w2_41)
+                               ** (-gam_h)).sum(axis=(0, 1))
+                    d_hat = np.where(q > d_c, d_c / 4.0,
+                                     4.0 * d_c)
+                    denom = q + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx41[a], idx41[b])] = (
+                                P[a, b] * (0.25 * g[a, b])
+                                / denom * Y41)
+                    x = np.fft.ifft2(X).real
+                    return (float(np.linalg.norm(
+                        x - x_true41)), d_c / d_true41)
+
+                s_grid41 = np.arange(0.40, 1.601, 0.1)
+                gam_grid41 = np.arange(1.0, 3.001, 0.25)
+                fits41 = {
+                    "A_sfixed": fit41([s_true], gam_grid41),
+                    "B_gamfixed": fit41(s_grid41, [2.0]),
+                    "C_bothfixed": fit41([s_true], [2.0]),
+                }
+                errs41 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg41 = m12_posterior(y41, s_true, 2.0,
+                                         c41, sigma=sg)
+                    errs41[sg] = float(np.linalg.norm(
+                        xg41 - x_true41))
+                row41 = {"kind": kind,
+                         "err_under": errs41[0.005],
+                         "err_oracle": errs41[0.05],
+                         "err_over": errs41[0.5]}
+                log41 = []
+                for arm41, fit in fits41.items():
+                    e41, r41 = err41(fit)
+                    row41[arm41] = e41
+                    row41[arm41 + "_ratio"] = r41
+                    log41.append(
+                        f"{arm41}: s_hat={fit[1]:.2f} "
+                        f"gamma_hat={fit[2]:.2f} "
+                        f"sigma_hat={fit[4]:.5f} k={fit[5]} "
+                        f"err={e41:.3f} "
+                        f"centre_ratio={r41:.3f}")
+                m41_rows.append(row41)
+                print(f"  M41 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      + " | ".join(log41)
+                      + f" err_under={errs41[0.005]:.3f} "
+                      f"err_over={errs41[0.5]:.3f} "
+                      f"err_oracle={errs41[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows41 = [r for r in m41_rows if r["kind"] == kind]
+        n41c = len(rows41)
+        for arm41 in ("A_sfixed", "B_gamfixed",
+                      "C_bothfixed"):
+            mean41 = {k: sum(r[k] for r in rows41) / n41c
+                      for k in (arm41, "err_under",
+                                "err_oracle", "err_over")}
+            wt41 = sum(r[arm41] <= min(r["err_under"],
+                                       r["err_over"]) + 1e-9
+                       for r in rows41)
+            centre_ok41 = sum(
+                0.25 <= r[arm41 + "_ratio"] <= 4.0
+                for r in rows41)
+            print(f"SWEEP RESULT: M41-ablation {kind} "
+                  f"{arm41} mean {arm41}="
+                  f"{mean41[arm41]:.3f} "
+                  f"err_under={mean41['err_under']:.3f} "
+                  f"err_over={mean41['err_over']:.3f} "
+                  f"err_oracle={mean41['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean41[arm41] / mean41['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global="
+                  f"{wt41}/{n41c} "
+                  f"centre_within_4x={centre_ok41}/{n41c}")
