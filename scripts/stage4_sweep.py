@@ -1873,3 +1873,141 @@ if __name__ == "__main__":
                   f"{mean36[arm] / mean36['err_oracle']:.3f} "
                   f"wins_or_ties_vs_best_global={wt36}/{n36c} "
                   f"centre_within_4x={centre_ok36}/{n36c}")
+
+    # M37: shape-corrected spectrum-fit centre (Report 35
+    # spec). Lowest-5 q-decile bin means; arm a fits
+    # p = a*q^beta + d_c over a fixed beta grid (OLS per
+    # beta, min SSE, a >= 0); arm b fits quadratic
+    # p = a*q + b*q^2 + d_c by least squares. Intercept
+    # d_c is the centre; hedge r=4 as M35/M36.
+    # Fresh seeds 67-69.
+    m37_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (67, 68, 69):
+                base37 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y37, c37 = base37["_y"], base37["_c13"]
+                x_true37 = base37["_x_true"]
+                n37 = y37.shape[0]
+                idx37 = [np.arange(n37), np.arange(n37) + n37]
+                w2_37 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx37[a], idx37[b])]
+                     for b in range(2)]) for a in range(2)])
+                g37 = np.exp(-0.5 * s_true * s_true * w2_37)
+                P37 = 16.0 * c37 * (1.0 + w2_37) ** (-2.0)
+                q37 = c37 * (g37 * g37
+                             * (1.0 + w2_37) ** (-2.0)).sum(
+                                 axis=(0, 1))
+                Y37 = np.fft.fft2(y37)
+                sig37 = (g37 * g37 * P37).sum(axis=(0, 1)) / 16.0
+                d_true37 = float(n37 * n37) * 0.05 ** 2
+                qf37 = q37.ravel()
+                pf37 = (np.abs(Y37) ** 2).ravel()
+                order37 = np.argsort(qf37)
+                bins37 = np.array_split(order37, 10)
+                qbar37 = np.array([qf37[b].mean()
+                                   for b in bins37])[:5]
+                pbar37 = np.array([pf37[b].mean()
+                                   for b in bins37])[:5]
+
+                def centre37(shape):
+                    if shape == "power":
+                        best = None
+                        for beta in (0.5, 0.75, 1.0, 1.25,
+                                     1.5, 2.0):
+                            u = qbar37 ** beta
+                            var_u = float(
+                                ((u - u.mean()) ** 2).sum())
+                            if var_u <= 0:
+                                continue
+                            a_hat = float(
+                                ((u - u.mean())
+                                 * (pbar37
+                                    - pbar37.mean())).sum()
+                                / var_u)
+                            if a_hat < 0:
+                                continue
+                            d_c = float(pbar37.mean()
+                                        - a_hat * u.mean())
+                            sse = float(
+                                ((pbar37 - a_hat * u - d_c)
+                                 ** 2).sum())
+                            if best is None or sse < best[0]:
+                                best = (sse, d_c, beta)
+                        if best is None:
+                            return 1e-12, -1.0
+                        return max(best[1], 1e-12), best[2]
+                    design = np.stack(
+                        [qbar37, qbar37 ** 2,
+                         np.ones_like(qbar37)], axis=1)
+                    coef, _, _, _ = np.linalg.lstsq(
+                        design, pbar37, rcond=None)
+                    return max(float(coef[2]), 1e-12), float(
+                        coef[1])
+
+                def hedge37(shape):
+                    d_c, shape_par = centre37(shape)
+                    d_hat = np.where(q37 > d_c, d_c / 4.0,
+                                     4.0 * d_c)
+                    denom = sig37 + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx37[a], idx37[b])] = (
+                                P37[a, b] * (0.25 * g37[a, b])
+                                / denom * Y37)
+                    x = np.fft.ifft2(X).real
+                    return (float(np.linalg.norm(x - x_true37)),
+                            d_c / d_true37, shape_par)
+
+                err_a37, ratio_a37, beta_a37 = hedge37("power")
+                err_b37, ratio_b37, quad_b37 = hedge37("quad")
+                errs37 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg37 = m12_posterior(y37, s_true, 2.0, c37,
+                                         sigma=sg)
+                    errs37[sg] = float(np.linalg.norm(
+                        xg37 - x_true37))
+                row37 = {"kind": kind,
+                         "err_a": err_a37,
+                         "err_b": err_b37,
+                         "ratio_a": ratio_a37,
+                         "ratio_b": ratio_b37,
+                         "err_under": errs37[0.005],
+                         "err_oracle": errs37[0.05],
+                         "err_over": errs37[0.5]}
+                m37_rows.append(row37)
+                print(f"  M37 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      f"err_a_power={err_a37:.3f} "
+                      f"centre_ratio_a={ratio_a37:.3f} "
+                      f"beta_hat_a={beta_a37:.2f} "
+                      f"err_b_quad={err_b37:.3f} "
+                      f"centre_ratio_b={ratio_b37:.3f} "
+                      f"quad_coef_b={quad_b37:.4f} "
+                      f"err_under={errs37[0.005]:.3f} "
+                      f"err_over={errs37[0.5]:.3f} "
+                      f"err_oracle={errs37[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows37 = [r for r in m37_rows if r["kind"] == kind]
+        n37c = len(rows37)
+        for arm, rkey in (("err_a", "ratio_a"),
+                          ("err_b", "ratio_b")):
+            mean37 = {k: sum(r[k] for r in rows37) / n37c
+                      for k in (arm, "err_under",
+                                "err_oracle", "err_over")}
+            wt37 = sum(r[arm] <= min(r["err_under"],
+                                     r["err_over"]) + 1e-9
+                       for r in rows37)
+            centre_ok37 = sum(0.25 <= r[rkey] <= 4.0
+                              for r in rows37)
+            print(f"SWEEP RESULT: M37-shapefit {kind} {arm} "
+                  f"mean {arm}={mean37[arm]:.3f} "
+                  f"err_under={mean37['err_under']:.3f} "
+                  f"err_over={mean37['err_over']:.3f} "
+                  f"err_oracle={mean37['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean37[arm] / mean37['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global={wt37}/{n37c} "
+                  f"centre_within_4x={centre_ok37}/{n37c}")
