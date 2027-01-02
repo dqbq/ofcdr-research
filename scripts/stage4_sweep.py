@@ -335,6 +335,21 @@ M32 sigma-asymmetry crossover test (Report 30
     {0.75,0.95,1.25,1.45}, both classes. Pass: per-class
     mean err_over^2-err_under^2 sign = predicted sign
     in both classes AND per-case sign agreement >=15/24.
+M33 mode-wise sigma hedge (Report 31 pre-registered
+    spec, Theorem 10 consequence): same fixed GP member
+    frame as M32, sigma_true=0.05, nominal 0.05. Per
+    alias group, assumed noise variance d_hat = d/100
+    if t=q/d>1 (underestimate: cheaper error direction
+    on signal-dominated modes) else d_hat=100*d, with
+    q=C*sum_k exp(-s^2 w2)(1+w2)^-2, d=32^2*0.05^2.
+    Competitors: global under (0.005), global over
+    (0.5), oracle (0.05). 24 fresh cases seeds 55-57,
+    s_true in {0.8,1.0,1.3,1.5}, both classes. Pass
+    per class: (1) mean err33 < mean err_under AND
+    mean err33 < mean err_over; (2) err33 < best
+    global extreme in >=9/12; (3) mean err33 <=
+    1.05x mean err_oracle. Fail any class => mode-wise
+    hedge DISPROVEN as specified, no threshold retune.
 """
 import numpy as np
 import stage4_experiment as ex
@@ -1501,3 +1516,74 @@ if __name__ == "__main__":
               f"agree={sum(r['agree'] for r in rows32)}/{n32c}")
     print(f"SWEEP RESULT: M32-crossover overall "
           f"sign_agreement={agree32}/{len(m32_rows)}")
+
+    # M33: mode-wise sigma hedge (Report 31 spec).
+    # Per alias group d_hat = d/100 if t>1 else 100*d.
+    m33_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (55, 56, 57):
+                base33 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y33, c33 = base33["_y"], base33["_c13"]
+                x_true33 = base33["_x_true"]
+                n33 = y33.shape[0]
+                idx33 = [np.arange(n33), np.arange(n33) + n33]
+                w2_33 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx33[a], idx33[b])]
+                     for b in range(2)]) for a in range(2)])
+                g33 = np.exp(-0.5 * s_true * s_true * w2_33)
+                P33 = 16.0 * c33 * (1.0 + w2_33) ** (-2.0)
+                q33 = c33 * (g33 * g33
+                             * (1.0 + w2_33) ** (-2.0)).sum(
+                                 axis=(0, 1))
+                d33 = float(n33 * n33) * 0.05 ** 2
+                t33 = q33 / d33
+                d_hat33 = np.where(t33 > 1.0, d33 / 100.0,
+                                   100.0 * d33)
+                Y33 = np.fft.fft2(y33)
+                denom33 = (g33 * g33 * P33).sum(
+                    axis=(0, 1)) / 16.0 + d_hat33
+                X33 = np.zeros((ex.N, ex.N), dtype=complex)
+                for a in range(2):
+                    for b in range(2):
+                        X33[np.ix_(idx33[a], idx33[b])] = (
+                            P33[a, b] * (0.25 * g33[a, b])
+                            / denom33 * Y33)
+                x33 = np.fft.ifft2(X33).real
+                err33 = float(np.linalg.norm(x33 - x_true33))
+                errs33 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg33 = m12_posterior(y33, s_true, 2.0, c33,
+                                         sigma=sg)
+                    errs33[sg] = float(np.linalg.norm(
+                        xg33 - x_true33))
+                frac_hi33 = float((t33 > 1.0).mean())
+                row33 = {"kind": kind, "err33": err33,
+                         "err_under": errs33[0.005],
+                         "err_oracle": errs33[0.05],
+                         "err_over": errs33[0.5]}
+                m33_rows.append(row33)
+                print(f"  M33 {kind} seed={seed} "
+                      f"s_true={s_true}: err33={err33:.3f} "
+                      f"err_under={errs33[0.005]:.3f} "
+                      f"err_over={errs33[0.5]:.3f} "
+                      f"err_oracle={errs33[0.05]:.3f} "
+                      f"frac_t_gt_1={frac_hi33:.3f}")
+    for kind in ("natural", "lineart"):
+        rows33 = [r for r in m33_rows if r["kind"] == kind]
+        n33c = len(rows33)
+        mean33 = {k: sum(r[k] for r in rows33) / n33c
+                  for k in ("err33", "err_under",
+                            "err_oracle", "err_over")}
+        wins33 = sum(r["err33"] < min(r["err_under"],
+                                      r["err_over"])
+                     for r in rows33)
+        print(f"SWEEP RESULT: M33-modewise {kind} "
+              f"mean err33={mean33['err33']:.3f} "
+              f"err_under={mean33['err_under']:.3f} "
+              f"err_over={mean33['err_over']:.3f} "
+              f"err_oracle={mean33['err_oracle']:.3f} "
+              f"ratio_oracle="
+              f"{mean33['err33'] / mean33['err_oracle']:.3f} "
+              f"wins_vs_best_global={wins33}/{n33c}")
