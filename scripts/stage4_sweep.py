@@ -3306,9 +3306,9 @@ if __name__ == "__main__":
     for kind in ("natural", "lineart"):
         rows45 = [r for r in m45_rows if r["kind"] == kind]
         n45c = len(rows45)
-        for arm45 in ("A_gamrange_trim5",
-                      "B_gampen100_trim5",
-                      "C_gampen400_trim5"):
+        for arm45 in ("A_fixedgam_trim5",
+                      "B_splus_trim5",
+                      "C_sshrink_trim5"):
             mean45 = {k: sum(r[k] for r in rows45) / n45c
                       for k in (arm45, "err_under",
                                 "err_oracle", "err_over")}
