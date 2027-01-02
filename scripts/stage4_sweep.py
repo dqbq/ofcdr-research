@@ -3148,3 +3148,189 @@ if __name__ == "__main__":
                   f"wins_or_ties_vs_best_global="
                   f"{wt44}/{n44c} "
                   f"centre_within_4x={centre_ok44}/{n44c}")
+    # M45: fixed-gamma replication + s correction (Report 43 spec).
+    # M44 gamma prior failed both classes (wins bar);
+    # fixed-gamma trim5 (M42-B) is the only pass so far.
+    # Arms: A fixed gamma=2 trim5 replication; B same fit,
+    # s_hat+0.1 at reconstruction; C same fit, s_hat shrunk
+    # toward 1.15 by 0.8. Oracle wins ceiling printed.
+    # Fresh seeds 91-93, same bars.
+    m45_rows = []
+    for kind in ("natural", "lineart"):
+        for s_true in (0.8, 1.0, 1.3, 1.5):
+            for seed in (91, 92, 93):
+                base45 = one(kind, seed, s_true, sigma=0.05,
+                             sigma_assumed=0.05)
+                y45, c45 = base45["_y"], base45["_c13"]
+                x_true45 = base45["_x_true"]
+                n45 = y45.shape[0]
+                idx45 = [np.arange(n45), np.arange(n45) + n45]
+                w2_45 = np.stack([np.stack(
+                    [ex.R2[np.ix_(idx45[a], idx45[b])]
+                     for b in range(2)]) for a in range(2)])
+                Y45 = np.fft.fft2(y45)
+                pf45 = (np.abs(Y45) ** 2).ravel()
+                mask45 = np.ones(pf45.size, dtype=bool)
+                mask45[0] = False
+                pm45 = pf45[mask45]
+                sig_grid45 = 10.0 ** (-3.0 + 0.25
+                                      * np.arange(13))
+                noise45 = (float(n45 * n45)
+                           * sig_grid45 ** 2)[:, None]
+                d_mad45 = float(n45 * n45) \
+                    * m28_mad_sigma_hat(y45) ** 2
+                d_true45 = float(n45 * n45) * 0.05 ** 2
+
+                def fit45(s_cands, gam_cands, trim, mode, pen=0.0):
+                    thr45 = np.quantile(pf45[1:], 1.0 - trim)
+                    if mode == "winsor":
+                        tmask45 = np.ones(pf45.size,
+                                          dtype=bool)
+                        tmask45[0] = False
+                        pm45t = np.minimum(
+                            pf45, thr45)[tmask45]
+                    else:
+                        tmask45 = pf45 <= thr45
+                        tmask45[0] = False
+                        pm45t = pf45[tmask45]
+                    best = None
+                    for s_cand in s_cands:
+                        gauss = np.exp(-float(s_cand) ** 2
+                                       * w2_45)
+                        for gam_cand in gam_cands:
+                            v = (gauss * (1.0 + w2_45)
+                                 ** (-float(gam_cand))
+                                 ).sum(axis=(0, 1)).ravel()
+                            v = v[tmask45]
+
+                            def nll(log_c, v=v):
+                                var = (np.exp(log_c)[:, None]
+                                       * v[None, :]
+                                       + noise45)
+                                return (np.log(var)
+                                        + pm45t[None, :] / var
+                                        ).sum(axis=1)
+
+                            gr = (ex.math.sqrt(5.0) - 1.0) / 2.0
+                            lo = np.full(13, -20.0)
+                            hi = np.full(13, 20.0)
+                            for _ in range(40):
+                                c1 = hi - gr * (hi - lo)
+                                c2 = lo + gr * (hi - lo)
+                                left = nll(c1) < nll(c2)
+                                hi = np.where(left, c2, hi)
+                                lo = np.where(left, lo, c1)
+                            log_c = 0.5 * (lo + hi)
+                            nlls = nll(log_c)
+                            k = int(np.argmin(nlls))
+                            score45 = float(nlls[k]) + pen * (float(gam_cand) - 2.0) ** 2
+                            if best is None \
+                                    or score45 < best[0]:
+                                best = (score45,
+                                        float(s_cand),
+                                        float(gam_cand),
+                                        float(np.exp(
+                                            log_c[k])),
+                                        float(sig_grid45[k]),
+                                        k)
+                    return best
+
+                def err45(fit, s_use=None):
+                    _, s_h, gam_h, c_h, sig_h, k_h = fit
+                    if s_use is not None:
+                        s_h = s_use
+                    d_spec = float(n45 * n45) * sig_h ** 2
+                    d_c = d_mad45 if k_h == 0 else d_spec
+                    g = np.exp(-0.5 * s_h ** 2 * w2_45)
+                    P = 16.0 * c_h * (1.0 + w2_45) ** (-gam_h)
+                    q = c_h * (np.exp(-s_h ** 2 * w2_45)
+                               * (1.0 + w2_45)
+                               ** (-gam_h)).sum(axis=(0, 1))
+                    d_hat = np.where(q > d_c, d_c / 4.0,
+                                     4.0 * d_c)
+                    denom = q + d_hat
+                    X = np.zeros((ex.N, ex.N), dtype=complex)
+                    for a in range(2):
+                        for b in range(2):
+                            X[np.ix_(idx45[a], idx45[b])] = (
+                                P[a, b] * (0.25 * g[a, b])
+                                / denom * Y45)
+                    x = np.fft.ifft2(X).real
+                    return (float(np.linalg.norm(
+                        x - x_true45)), d_c / d_true45)
+
+                s_grid45 = np.arange(0.40, 1.601, 0.1)
+                gam_grid45 = np.arange(1.0, 3.001, 0.25)
+                fit_a45 = fit45(s_grid45,
+                                np.array([2.0]),
+                                0.05, "trim")
+                fits45 = {
+                    "A_fixedgam_trim5": fit_a45,
+                    "B_splus_trim5": fit_a45,
+                    "C_sshrink_trim5": fit_a45,
+                }
+                errs45 = {}
+                for sg in (0.005, 0.05, 0.5):
+                    xg45 = m12_posterior(y45, s_true, 2.0,
+                                         c45, sigma=sg)
+                    errs45[sg] = float(np.linalg.norm(
+                        xg45 - x_true45))
+                row45 = {"kind": kind,
+                         "err_under": errs45[0.005],
+                         "err_oracle": errs45[0.05],
+                         "err_over": errs45[0.5]}
+                log45 = []
+                for arm45, fit in fits45.items():
+                    if arm45 == "B_splus_trim5":
+                        s_use45 = fit[1] + 0.1
+                    elif arm45 == "C_sshrink_trim5":
+                        s_use45 = 1.15 + 0.8 * (fit[1] - 1.15)
+                    else:
+                        s_use45 = None
+                    e45, r45 = err45(fit, s_use45)
+                    row45[arm45] = e45
+                    row45[arm45 + "_ratio"] = r45
+                    log45.append(
+                        f"{arm45}: s_hat={fit[1]:.2f} "
+                        f"gamma_hat={fit[2]:.2f} "
+                        f"sigma_hat={fit[4]:.5f} k={fit[5]} "
+                        f"err={e45:.3f} "
+                        f"centre_ratio={r45:.3f}")
+                m45_rows.append(row45)
+                print(f"  M45 {kind} seed={seed} "
+                      f"s_true={s_true}: "
+                      + " | ".join(log45)
+                      + f" err_under={errs45[0.005]:.3f} "
+                      f"err_over={errs45[0.5]:.3f} "
+                      f"err_oracle={errs45[0.05]:.3f}")
+    for kind in ("natural", "lineart"):
+        rows45 = [r for r in m45_rows if r["kind"] == kind]
+        n45c = len(rows45)
+        for arm45 in ("A_gamrange_trim5",
+                      "B_gampen100_trim5",
+                      "C_gampen400_trim5"):
+            mean45 = {k: sum(r[k] for r in rows45) / n45c
+                      for k in (arm45, "err_under",
+                                "err_oracle", "err_over")}
+            wt45 = sum(r[arm45] <= min(r["err_under"],
+                                       r["err_over"]) + 1e-9
+                       for r in rows45)
+            oracle_wt45 = sum(
+                r["err_oracle"] <= min(r["err_under"],
+                                       r["err_over"]) + 1e-9
+                for r in rows45)
+            centre_ok45 = sum(
+                0.25 <= r[arm45 + "_ratio"] <= 4.0
+                for r in rows45)
+            print(f"SWEEP RESULT: M45-scorrect {kind} "
+                  f"{arm45} mean {arm45}="
+                  f"{mean45[arm45]:.3f} "
+                  f"err_under={mean45['err_under']:.3f} "
+                  f"err_over={mean45['err_over']:.3f} "
+                  f"err_oracle={mean45['err_oracle']:.3f} "
+                  f"ratio_oracle="
+                  f"{mean45[arm45] / mean45['err_oracle']:.3f} "
+                  f"wins_or_ties_vs_best_global="
+                  f"{wt45}/{n45c} "
+                  f"centre_within_4x={centre_ok45}/{n45c} "
+                  f"oracle_wins={oracle_wt45}/{n45c}")
